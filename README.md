@@ -10,12 +10,15 @@ elec_forecast_v4/
 │   ├── __init__.py
 │   ├── config.py              # Centralized configuration
 │   ├── data_ingestion.py      # Module 1: Data Ingestion
-│   └── eda.py                 # Module 2: EDA
+│   ├── eda.py                 # Module 2: EDA
+│   └── eda2.py                # Module 3: EDA2
 ├── scripts/
 │   ├── run_ingestion.py       # Standalone ingestion script
 │   ├── run_eda.py             # Standalone EDA script
+│   ├── run_eda2.py            # Standalone EDA2 script
 │   ├── test_ingestion.py      # Test script for Module 1
-│   └── test_eda.py            # Test script for Module 2
+│   ├── test_eda.py            # Test script for Module 2
+│   └── test_eda2.py           # Test script for Module 3
 ├── data/
 │   └── raw/                   # Raw data storage (created by ingestion)
 ├── reports/                   # EDA reports and plots (created by Module 2)
@@ -101,6 +104,50 @@ Each HTML report includes:
 - **Time series analysis**: Coverage, granularity, duration
 - **Descriptive statistics**: Min, max, mean, std, quartiles
 - **Visualizations**: Time series plots, histograms, correlation matrices
+
+## Module 3: EDA2 (Advanced Analysis)
+
+The EDA2 module performs combined analysis of electricity demand and weather data, focusing on:
+- **Cross-dataset relationships**: Correlations between demand and weather variables
+- **Lag analysis**: Auto-correlations and cross-correlations with time delays
+- **Seasonality patterns**: Daily and weekly patterns in both datasets
+- **Feature importance**: Mutual information analysis for predictive features
+- **Predictive insights**: Recommendations for feature engineering
+
+### Running the Module
+
+**Option 1: Standalone script**
+```bash
+python scripts/run_eda2.py
+```
+
+**Option 2: As a module**
+```bash
+python -m src.elec_forecast_v4.eda2
+```
+
+### Output
+
+The module produces:
+
+1. **Terminal summary** with:
+   - Combined dataset dimensions and time coverage
+   - Key correlations between demand and weather
+   - Top predictive features by importance
+
+2. **Integrated HTML report**:
+   - `reports/eda2.html` - Comprehensive combined analysis report
+   - `reports/plots/eda2_*.png` - Advanced visualizations
+
+### Analysis Components
+
+The EDA2 report includes:
+- **Dataset Overview**: Merged dataset dimensions, alignment success rate
+- **Correlation Analysis**: Pearson/Spearman correlations with statistical significance
+- **Lag Analysis**: Auto-correlation of demand, cross-correlations with weather lags
+- **Seasonality Analysis**: Daily/weekly patterns, seasonal decomposition
+- **Feature Importance**: Mutual information scores for predictive features
+- **Recommendations**: Specific guidance for feature engineering
 
 ### Running the Module
 
@@ -215,8 +262,7 @@ Detailed logs are written to `logs/ingestion_YYYYMMDD.log` with:
 
 ## Next Steps
 
-After running the data ingestion and EDA modules, you can proceed to:
-- **Module 3**: EDA2 (Advanced Analysis)
+After running the data ingestion, EDA, and EDA2 modules, you can proceed to:
 - **Module 4**: Feature Engineering
 - **Module 5**: Model Creation & Scoring
 - **Module 6**: Dashboard Application
