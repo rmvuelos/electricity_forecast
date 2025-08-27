@@ -45,6 +45,7 @@ venv.bak/
 # Data files
 data/raw/
 data/processed/
+reports/
 *.csv
 *.parquet
 *.sqlite
