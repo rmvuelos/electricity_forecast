@@ -9,11 +9,16 @@ elec_forecast_v4/
 ├── src/elec_forecast_v4/
 │   ├── __init__.py
 │   ├── config.py              # Centralized configuration
-│   └── data_ingestion.py      # Module 1: Data Ingestion
+│   ├── data_ingestion.py      # Module 1: Data Ingestion
+│   └── eda.py                 # Module 2: EDA
 ├── scripts/
-│   └── run_ingestion.py       # Standalone ingestion script
+│   ├── run_ingestion.py       # Standalone ingestion script
+│   ├── run_eda.py             # Standalone EDA script
+│   ├── test_ingestion.py      # Test script for Module 1
+│   └── test_eda.py            # Test script for Module 2
 ├── data/
 │   └── raw/                   # Raw data storage (created by ingestion)
+├── reports/                   # EDA reports and plots (created by Module 2)
 ├── logs/                      # Log files (created by modules)
 ├── config.yaml               # Non-secret configuration
 ├── env.example               # Environment variables template
@@ -54,6 +59,48 @@ The data ingestion module fetches:
 - **Weather data** from Open-Meteo API (Madrid location)
 
 **Note**: The module includes fallback mock data generation for testing purposes when APIs are unavailable or for development.
+
+## Module 2: EDA (Exploratory Data Analysis)
+
+The EDA module performs comprehensive analysis on ingested datasets and generates:
+- **Schema-agnostic analysis**: Works with any dataset structure
+- **HTML reports**: One-pager reports for each dataset
+- **Visualizations**: Time series plots, histograms, and correlation matrices
+- **Statistical summaries**: Descriptive statistics and data quality metrics
+
+### Running the Module
+
+**Option 1: Standalone script**
+```bash
+python scripts/run_eda.py
+```
+
+**Option 2: As a module**
+```bash
+python -m src.elec_forecast_v4.eda
+```
+
+### Output
+
+The module produces:
+
+1. **Terminal summary** with:
+   - List of datasets analyzed
+   - Key statistics (row count, column count, time coverage)
+   - Missing value percentages
+
+2. **HTML reports** (one per dataset):
+   - `reports/{dataset}_eda_report.html` - Comprehensive analysis report
+   - `reports/plots/` - Visualization images (PNG format)
+
+### Report Contents
+
+Each HTML report includes:
+- **Dataset overview**: Dimensions, memory usage, missing values
+- **Column information**: Data types, missing value analysis
+- **Time series analysis**: Coverage, granularity, duration
+- **Descriptive statistics**: Min, max, mean, std, quartiles
+- **Visualizations**: Time series plots, histograms, correlation matrices
 
 ### Running the Module
 
@@ -168,8 +215,7 @@ Detailed logs are written to `logs/ingestion_YYYYMMDD.log` with:
 
 ## Next Steps
 
-After running the data ingestion module, you can proceed to:
-- **Module 2**: EDA (Exploratory Data Analysis)
+After running the data ingestion and EDA modules, you can proceed to:
 - **Module 3**: EDA2 (Advanced Analysis)
 - **Module 4**: Feature Engineering
 - **Module 5**: Model Creation & Scoring
