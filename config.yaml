@@ -1,0 +1,23 @@
+# Electricity Forecasting System Configuration
+# Non-secret configuration values
+
+# Data directories
+data_dir: "data/raw/"
+reports_dir: "reports/"
+logs_dir: "logs/"
+
+# Ingestion settings
+ingestion_mode: "last_n_days"  # "range" | "last_n_days"
+ingestion_from: null  # Start date (YYYY-MM-DD) - only used in "range" mode
+ingestion_to: null    # End date (YYYY-MM-DD) - only used in "range" mode
+ingestion_last_n_days: 30
+
+# HTTP settings
+http_timeout_seconds: 30
+http_max_retries: 3
+
+# Fallback settings
+use_mock_data: true  # Set to false to use real APIs
+
+# Logging
+log_level: "INFO"
