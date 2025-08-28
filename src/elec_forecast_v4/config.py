@@ -18,9 +18,9 @@ class Config:
     """Immutable configuration object containing all system settings."""
     
     # Data directories
-    data_dir: str = "data/raw/"
-    reports_dir: str = "reports/"
-    logs_dir: str = "logs/"
+    data_dir: str = "data"
+    reports_dir: str = "reports"
+    logs_dir: str = "logs"
     
     # Ingestion settings
     ingestion_mode: str = "last_n_days"  # "range" | "last_n_days"
@@ -45,6 +45,15 @@ class Config:
     
     # Logging
     log_level: str = "INFO"
+    
+    # Feature Engineering settings
+    fourier_daily_k: int = 3
+    fourier_weekly_k: int = 1
+    lags_demand_short: list = field(default_factory=lambda: [1, 3, 6, 12])
+    lags_demand_daily: list = field(default_factory=lambda: [24, 48])
+    lags_temp: list = field(default_factory=lambda: [3, 24])
+    lags_humidity: list = field(default_factory=lambda: [3])
+    lags_wind_speed: list = field(default_factory=lambda: [20])
     
     def __post_init__(self):
         """Validate configuration after initialization."""
