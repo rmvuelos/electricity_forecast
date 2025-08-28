@@ -18,42 +18,42 @@ class Config:
     """Immutable configuration object containing all system settings."""
     
     # Data directories
-    data_dir: str = "data"
-    reports_dir: str = "reports"
-    logs_dir: str = "logs"
+    data_dir: str
+    reports_dir: str
+    logs_dir: str
     
     # Ingestion settings
-    ingestion_mode: str = "last_n_days"  # "range" | "last_n_days"
-    ingestion_from: Optional[str] = None  # Start date (YYYY-MM-DD)
-    ingestion_to: Optional[str] = None    # End date (YYYY-MM-DD)
-    ingestion_last_n_days: int = 30
+    ingestion_mode: str  # "range" | "last_n_days"
+    ingestion_from: Optional[str]  # Start date (YYYY-MM-DD)
+    ingestion_to: Optional[str]    # End date (YYYY-MM-DD)
+    ingestion_last_n_days: int
     
     # HTTP settings
-    http_timeout_seconds: int = 30
-    http_max_retries: int = 3
+    http_timeout_seconds: int
+    http_max_retries: int
     
-    # API endpoints (constants)
-    ree_api_base: str = "https://api.esios.ree.es/indicators"
-    weather_api_base: str = "https://api.open-meteo.com/v1/forecast"
+    # API endpoints
+    ree_api_base: str
+    weather_api_base: str
     
     # Fallback: Use mock data if API is unavailable
-    use_mock_data: bool = False
+    use_mock_data: bool
     
     # Weather API location (Madrid, Spain)
-    weather_latitude: float = 40.4168
-    weather_longitude: float = -3.7038
+    weather_latitude: float
+    weather_longitude: float
     
     # Logging
-    log_level: str = "INFO"
+    log_level: str
     
     # Feature Engineering settings
-    fourier_daily_k: int = 3
-    fourier_weekly_k: int = 1
-    lags_demand_short: list = field(default_factory=lambda: [1, 3, 6, 12])
-    lags_demand_daily: list = field(default_factory=lambda: [24, 48])
-    lags_temp: list = field(default_factory=lambda: [3, 24])
-    lags_humidity: list = field(default_factory=lambda: [3])
-    lags_wind_speed: list = field(default_factory=lambda: [20])
+    fourier_daily_k: int
+    fourier_weekly_k: int
+    lags_demand_short: list
+    lags_demand_daily: list
+    lags_temp: list
+    lags_humidity: list
+    lags_wind_speed: list
     
     def __post_init__(self):
         """Validate configuration after initialization."""
@@ -100,7 +100,19 @@ def load_config(config_path: Optional[str] = None) -> Config:
         'ingestion_last_n_days': os.getenv('INGESTION_LAST_N_DAYS'),
         'http_timeout_seconds': os.getenv('HTTP_TIMEOUT_SECONDS'),
         'http_max_retries': os.getenv('HTTP_MAX_RETRIES'),
+        'ree_api_base': os.getenv('REE_API_BASE'),
+        'weather_api_base': os.getenv('WEATHER_API_BASE'),
+        'use_mock_data': os.getenv('USE_MOCK_DATA'),
+        'weather_latitude': os.getenv('WEATHER_LATITUDE'),
+        'weather_longitude': os.getenv('WEATHER_LONGITUDE'),
         'log_level': os.getenv('LOG_LEVEL'),
+        'fourier_daily_k': os.getenv('FOURIER_DAILY_K'),
+        'fourier_weekly_k': os.getenv('FOURIER_WEEKLY_K'),
+        'lags_demand_short': os.getenv('LAGS_DEMAND_SHORT'),
+        'lags_demand_daily': os.getenv('LAGS_DEMAND_DAILY'),
+        'lags_temp': os.getenv('LAGS_TEMP'),
+        'lags_humidity': os.getenv('LAGS_HUMIDITY'),
+        'lags_wind_speed': os.getenv('LAGS_WIND_SPEED'),
     }
     
     # Filter out None values and convert types
@@ -113,6 +125,25 @@ def load_config(config_path: Optional[str] = None) -> Config:
         env_overrides['http_timeout_seconds'] = int(env_overrides['http_timeout_seconds'])
     if 'http_max_retries' in env_overrides:
         env_overrides['http_max_retries'] = int(env_overrides['http_max_retries'])
+    if 'weather_latitude' in env_overrides:
+        env_overrides['weather_latitude'] = float(env_overrides['weather_latitude'])
+    if 'weather_longitude' in env_overrides:
+        env_overrides['weather_longitude'] = float(env_overrides['weather_longitude'])
+    if 'fourier_daily_k' in env_overrides:
+        env_overrides['fourier_daily_k'] = int(env_overrides['fourier_daily_k'])
+    if 'fourier_weekly_k' in env_overrides:
+        env_overrides['fourier_weekly_k'] = int(env_overrides['fourier_weekly_k'])
+    
+    # Convert boolean environment variables
+    if 'use_mock_data' in env_overrides:
+        env_overrides['use_mock_data'] = env_overrides['use_mock_data'].lower() in ('true', '1', 'yes')
+    
+    # Convert list environment variables (comma-separated strings)
+    list_params = ['lags_demand_short', 'lags_demand_daily', 'lags_temp', 'lags_humidity', 'lags_wind_speed']
+    for param in list_params:
+        if param in env_overrides:
+            # Convert comma-separated string to list of integers
+            env_overrides[param] = [int(x.strip()) for x in env_overrides[param].split(',')]
     
     # Merge configurations (env overrides YAML)
     merged_config = {**config_dict, **env_overrides}
