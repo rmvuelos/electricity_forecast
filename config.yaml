@@ -60,3 +60,30 @@ lags_demand_daily: [24, 48]         # Daily demand lags (hours)
 lags_temp: [3, 24]                  # Temperature lags (hours)
 lags_humidity: [3]                  # Humidity lags (hours)
 lags_wind_speed: [20]               # Wind speed lags (hours)
+
+# =============================================================================
+# MODEL TRAINING SETTINGS
+# =============================================================================
+
+# Training configuration
+train_horizons: [1, 2, 3, 6, 12, 24, 48, 72]  # Forecasting horizons (hours)
+train_validation_scheme: "rolling_origin"       # "rolling_origin" | "expanding"
+train_validation_folds: 3                       # Number of validation folds
+train_metric_primary: "rmse"                    # "rmse" | "mae"
+
+# Hyperparameter tuning
+tuning_enabled: false                           # Enable Optuna hyperparameter tuning
+tuning_trials: 50                               # Number of Optuna trials
+
+# Model parameters
+model_early_stopping_rounds: 100                # Early stopping rounds for LightGBM
+
+colsample_bytree: 0.725779467829349
+learning_rate: 0.014299706138607602
+max_depth: 9
+min_child_samples: 39
+n_estimators: 69
+num_leaves: 61
+reg_alpha: 0.8699883234990878
+reg_lambda: 0.5164502028147109
+subsample: 0.940897343386504

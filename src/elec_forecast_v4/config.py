@@ -55,6 +55,26 @@ class Config:
     lags_humidity: list
     lags_wind_speed: list
     
+    # Model Training settings
+    train_horizons: list
+    train_validation_scheme: str
+    train_validation_folds: int
+    train_metric_primary: str
+    tuning_enabled: bool
+    tuning_trials: int
+    model_early_stopping_rounds: int
+    
+    # LightGBM Hyperparameters (optional - can be overridden by tuning)
+    num_leaves: Optional[int] = None
+    learning_rate: Optional[float] = None
+    n_estimators: Optional[int] = None
+    max_depth: Optional[int] = None
+    min_child_samples: Optional[int] = None
+    subsample: Optional[float] = None
+    colsample_bytree: Optional[float] = None
+    reg_alpha: Optional[float] = None
+    reg_lambda: Optional[float] = None
+    
     def __post_init__(self):
         """Validate configuration after initialization."""
         if self.ingestion_mode not in ["range", "last_n_days"]:
@@ -113,6 +133,22 @@ def load_config(config_path: Optional[str] = None) -> Config:
         'lags_temp': os.getenv('LAGS_TEMP'),
         'lags_humidity': os.getenv('LAGS_HUMIDITY'),
         'lags_wind_speed': os.getenv('LAGS_WIND_SPEED'),
+        'train_horizons': os.getenv('TRAIN_HORIZONS'),
+        'train_validation_scheme': os.getenv('TRAIN_VALIDATION_SCHEME'),
+        'train_validation_folds': os.getenv('TRAIN_VALIDATION_FOLDS'),
+        'train_metric_primary': os.getenv('TRAIN_METRIC_PRIMARY'),
+        'tuning_enabled': os.getenv('TUNING_ENABLED'),
+        'tuning_trials': os.getenv('TUNING_TRIALS'),
+        'model_early_stopping_rounds': os.getenv('MODEL_EARLY_STOPPING_ROUNDS'),
+        'num_leaves': os.getenv('NUM_LEAVES'),
+        'learning_rate': os.getenv('LEARNING_RATE'),
+        'n_estimators': os.getenv('N_ESTIMATORS'),
+        'max_depth': os.getenv('MAX_DEPTH'),
+        'min_child_samples': os.getenv('MIN_CHILD_SAMPLES'),
+        'subsample': os.getenv('SUBSAMPLE'),
+        'colsample_bytree': os.getenv('COLSAMPLE_BYTREE'),
+        'reg_alpha': os.getenv('REG_ALPHA'),
+        'reg_lambda': os.getenv('REG_LAMBDA'),
     }
     
     # Filter out None values and convert types
@@ -139,11 +175,43 @@ def load_config(config_path: Optional[str] = None) -> Config:
         env_overrides['use_mock_data'] = env_overrides['use_mock_data'].lower() in ('true', '1', 'yes')
     
     # Convert list environment variables (comma-separated strings)
-    list_params = ['lags_demand_short', 'lags_demand_daily', 'lags_temp', 'lags_humidity', 'lags_wind_speed']
+    list_params = ['lags_demand_short', 'lags_demand_daily', 'lags_temp', 'lags_humidity', 'lags_wind_speed', 'train_horizons']
     for param in list_params:
         if param in env_overrides:
             # Convert comma-separated string to list of integers
             env_overrides[param] = [int(x.strip()) for x in env_overrides[param].split(',')]
+    
+    # Convert additional numeric environment variables
+    if 'train_validation_folds' in env_overrides:
+        env_overrides['train_validation_folds'] = int(env_overrides['train_validation_folds'])
+    if 'tuning_trials' in env_overrides:
+        env_overrides['tuning_trials'] = int(env_overrides['tuning_trials'])
+    if 'model_early_stopping_rounds' in env_overrides:
+        env_overrides['model_early_stopping_rounds'] = int(env_overrides['model_early_stopping_rounds'])
+    
+    # Convert additional boolean environment variables
+    if 'tuning_enabled' in env_overrides:
+        env_overrides['tuning_enabled'] = env_overrides['tuning_enabled'].lower() in ('true', '1', 'yes')
+    
+    # Convert LightGBM hyperparameter environment variables
+    if 'num_leaves' in env_overrides:
+        env_overrides['num_leaves'] = int(env_overrides['num_leaves'])
+    if 'learning_rate' in env_overrides:
+        env_overrides['learning_rate'] = float(env_overrides['learning_rate'])
+    if 'n_estimators' in env_overrides:
+        env_overrides['n_estimators'] = int(env_overrides['n_estimators'])
+    if 'max_depth' in env_overrides:
+        env_overrides['max_depth'] = int(env_overrides['max_depth'])
+    if 'min_child_samples' in env_overrides:
+        env_overrides['min_child_samples'] = int(env_overrides['min_child_samples'])
+    if 'subsample' in env_overrides:
+        env_overrides['subsample'] = float(env_overrides['subsample'])
+    if 'colsample_bytree' in env_overrides:
+        env_overrides['colsample_bytree'] = float(env_overrides['colsample_bytree'])
+    if 'reg_alpha' in env_overrides:
+        env_overrides['reg_alpha'] = float(env_overrides['reg_alpha'])
+    if 'reg_lambda' in env_overrides:
+        env_overrides['reg_lambda'] = float(env_overrides['reg_lambda'])
     
     # Merge configurations (env overrides YAML)
     merged_config = {**config_dict, **env_overrides}
