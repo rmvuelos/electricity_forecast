@@ -72,18 +72,46 @@ train_validation_folds: 3                       # Number of validation folds
 train_metric_primary: "rmse"                    # "rmse" | "mae"
 
 # Hyperparameter tuning
-tuning_enabled: false                           # Enable Optuna hyperparameter tuning
+tuning_enabled: true                           # Enable Optuna hyperparameter tuning
 tuning_trials: 50                               # Number of Optuna trials
 
 # Model parameters
 model_early_stopping_rounds: 100                # Early stopping rounds for LightGBM
 
-colsample_bytree: 0.725779467829349
-learning_rate: 0.014299706138607602
+colsample_bytree: 0.995534091698141
+learning_rate: 0.012842037946468508
 max_depth: 9
-min_child_samples: 39
-n_estimators: 69
-num_leaves: 61
-reg_alpha: 0.8699883234990878
-reg_lambda: 0.5164502028147109
-subsample: 0.940897343386504
+min_child_samples: 19
+n_estimators: 103
+num_leaves: 44
+reg_alpha: 0.09936531719511585
+reg_lambda: 0.940573199497763
+subsample: 0.8929903058187038
+
+# =============================================================================
+# SCORING & EVALUATION SETTINGS
+# =============================================================================
+
+# Input/Output directories
+scoring_models_in: "models/"
+scoring_features_in: "data/processed/"
+scoring_forecasts_out: "data/forecasts/"
+scoring_reports_out: "reports/"
+
+# Scoring configuration
+scoring_forecast_horizon: 72                    # Hours to forecast
+scoring_evaluation_window: 144                  # Hours to evaluate (last N hours)
+scoring_evaluation_metrics: ["mae", "rmse"]     # Metrics to calculate
+
+# =============================================================================
+# DASHBOARD SETTINGS
+# =============================================================================
+
+# Input directories
+dashboard_forecasts_in: "data/forecasts/"
+dashboard_reports_in: "reports/"
+
+# Dashboard configuration
+dashboard_refresh_interval: 300                 # Refresh interval in seconds
+dashboard_history_length: 168                   # Hours of history to display
+dashboard_pages: ["overview", "forecasts", "evaluation", "models"]  # Dashboard pages

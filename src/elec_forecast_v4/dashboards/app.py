@@ -30,6 +30,7 @@ from typing import Dict, List, Any, Optional, Tuple
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from elec_forecast_v4.config import config
+from elec_forecast_v4.scoring.utils import format_metric, safe_float_format
 
 
 class DashboardApp:
@@ -137,20 +138,21 @@ class DashboardApp:
             self._run_scoring_update()
     
     def _get_last_update_time(self) -> Optional[datetime]:
-        """Get the timestamp of the most recent forecast."""
-        forecast_files = list(self.forecasts_dir.glob("forecast_*.parquet"))
-        if not forecast_files:
+        """Get the timestamp of the most recent scoring run."""
+        # Find the latest scoring run directory
+        scoring_dirs = [d for d in self.reports_dir.glob("scoring_*") if d.is_dir()]
+        if not scoring_dirs:
             return None
         
-        # Get the most recent file
-        latest_file = max(forecast_files, key=lambda x: x.stat().st_mtime)
+        # Get the most recent scoring run
+        latest_scoring_dir = max(scoring_dirs, key=lambda x: x.stat().st_mtime)
         
-        # Extract timestamp from filename
+        # Extract timestamp from directory name
         try:
-            timestamp_str = latest_file.stem.split("_")[1] + "_" + latest_file.stem.split("_")[2]
+            timestamp_str = latest_scoring_dir.name.split("_")[1] + "_" + latest_scoring_dir.name.split("_")[2]
             return datetime.strptime(timestamp_str, "%Y%m%d_%H%M")
         except:
-            return datetime.fromtimestamp(latest_file.stat().st_mtime)
+            return datetime.fromtimestamp(latest_scoring_dir.stat().st_mtime)
     
     def _get_model_version(self) -> Optional[str]:
         """Get the model version from the latest forecast."""
@@ -241,7 +243,7 @@ class DashboardApp:
             # Step 2: Feature Engineering
             st.sidebar.markdown("🔧 **Step 2:** Feature Engineering...")
             result2 = subprocess.run([
-                sys.executable, "scripts/run_eda2.py"
+                sys.executable, "scripts/run_feature_engineering.py"
             ], capture_output=True, text=True, timeout=300)
             
             if result2.returncode != 0:
@@ -259,6 +261,8 @@ class DashboardApp:
             if result3.returncode == 0:
                 st.sidebar.markdown('<span class="status-success">✅ Complete Update Successful</span>', 
                                   unsafe_allow_html=True)
+                # Clear any cached data and refresh the dashboard
+                st.cache_data.clear()
                 st.rerun()
             else:
                 st.sidebar.markdown('<span class="status-error">❌ Scoring Failed</span>', 
@@ -300,18 +304,25 @@ class DashboardApp:
         self._render_forecast_notes(forecast_data)
     
     def _load_latest_forecast(self) -> Optional[Dict[str, Any]]:
-        """Load the latest forecast data."""
-        forecast_files = list(self.forecasts_dir.glob("forecast_*.parquet"))
-        if not forecast_files:
+        """Load the latest forecast data from the most recent scoring run."""
+        # Find the latest scoring run directory
+        scoring_dirs = [d for d in self.reports_dir.glob("scoring_*") if d.is_dir()]
+        if not scoring_dirs:
             return None
         
-        latest_file = max(forecast_files, key=lambda x: x.stat().st_mtime)
+        # Get the most recent scoring run
+        latest_scoring_dir = max(scoring_dirs, key=lambda x: x.stat().st_mtime)
+        
+        # Load forecast data
+        forecast_file = latest_scoring_dir / "forecast.parquet"
+        if not forecast_file.exists():
+            return None
         
         try:
-            forecast_df = pd.read_parquet(latest_file)
+            forecast_df = pd.read_parquet(forecast_file)
             
             # Load progress data
-            progress_file = latest_file.parent / f"progress_{latest_file.stem.split('_', 1)[1]}.json"
+            progress_file = latest_scoring_dir / "progress.json"
             progress_data = {}
             if progress_file.exists():
                 with open(progress_file, 'r') as f:
@@ -320,7 +331,7 @@ class DashboardApp:
             return {
                 'forecast_df': forecast_df,
                 'progress_data': progress_data,
-                'file_path': latest_file
+                'file_path': str(latest_scoring_dir)
             }
         except Exception as e:
             st.error(f"Error loading forecast data: {e}")
@@ -402,46 +413,51 @@ class DashboardApp:
         """Render KPI metrics."""
         st.markdown("### 📊 Key Performance Indicators")
         
-        # Load metrics
-        metrics_file = self.reports_dir / "metrics_latest.json"
-        if metrics_file.exists():
-            try:
-                with open(metrics_file, 'r') as f:
-                    metrics = json.load(f)
-                
-                col1, col2, col3 = st.columns(3)
-                
-                with col1:
-                    mae = metrics.get('overall_metrics', {}).get('mae', 'N/A')
-                    if mae != 'N/A':
-                        st.metric("Typical Error", f"{mae:.0f} MW")
-                    else:
-                        st.metric("Typical Error", "N/A")
-                
-                with col2:
-                    # Calculate improvement vs baseline
-                    baseline_file = self.reports_dir / "baseline_metrics.json"
-                    if baseline_file.exists():
-                        with open(baseline_file, 'r') as f:
-                            baseline = json.load(f)
-                        
-                        seasonal_naive_mae = baseline.get('seasonal_naive_mae', None)
-                        if seasonal_naive_mae and mae != 'N/A':
-                            improvement = ((seasonal_naive_mae - mae) / seasonal_naive_mae) * 100
-                            st.metric("Improvement vs Baseline", f"{improvement:.1f}%")
+        # Load metrics from latest scoring run
+        scoring_dirs = list(self.reports_dir.glob("scoring_*"))
+        if scoring_dirs:
+            latest_scoring_dir = max(scoring_dirs, key=lambda x: x.stat().st_mtime)
+            metrics_file = latest_scoring_dir / "metrics.json"
+            if metrics_file.exists():
+                try:
+                    with open(metrics_file, 'r') as f:
+                        metrics = json.load(f)
+                    
+                    col1, col2, col3 = st.columns(3)
+                    
+                    with col1:
+                        mae = metrics.get('overall_metrics', {}).get('mae')
+                        if mae is not None:
+                            st.metric("Typical Error", f"{mae:.0f} MW")
+                        else:
+                            st.metric("Typical Error", "N/A")
+                    
+                    with col2:
+                        # Calculate improvement vs baseline
+                        baseline_file = latest_scoring_dir / "baseline_metrics.json"
+                        if baseline_file.exists():
+                            with open(baseline_file, 'r') as f:
+                                baseline = json.load(f)
+                            
+                            seasonal_naive_mae = baseline.get('seasonal_naive_mae', None)
+                            if seasonal_naive_mae and mae is not None:
+                                improvement = ((seasonal_naive_mae - mae) / seasonal_naive_mae) * 100
+                                st.metric("Improvement vs Baseline", f"{improvement:.1f}%")
+                            else:
+                                st.metric("Improvement vs Baseline", "N/A")
                         else:
                             st.metric("Improvement vs Baseline", "N/A")
-                    else:
-                        st.metric("Improvement vs Baseline", "N/A")
+                    
+                    with col3:
+                        # Forecast interval coverage (placeholder)
+                        st.metric("Interval Coverage", "80%")
                 
-                with col3:
-                    # Forecast interval coverage (placeholder)
-                    st.metric("Interval Coverage", "80%")
-                
-            except Exception as e:
-                st.error(f"Error loading metrics: {e}")
+                except Exception as e:
+                    st.error(f"Error loading metrics: {e}")
+            else:
+                st.warning("Metrics data not available")
         else:
-            st.warning("Metrics data not available")
+            st.warning("No scoring runs found. Please run Module 6 first.")
     
     def _render_forecast_table(self, forecast_data: Dict[str, Any]):
         """Render the forecast table."""
@@ -479,21 +495,9 @@ class DashboardApp:
         """Render notes section."""
         st.markdown("### 📝 Notes")
         
-        col1, col2 = st.columns(2)
-        
-        # Get comprehensive model metadata
-        model_metadata = self._get_model_metadata()
-        
-        with col1:
-            st.markdown("**Data Sources:**")
-            st.markdown("- Weather: Open-Meteo API")
-            st.markdown("- Demand: REE REData API")
-        
-        with col2:
-            st.markdown("**Model Information:**")
-            st.markdown(f"- Version: {model_metadata['model_version']}")
-            st.markdown(f"- Training Date: {model_metadata['training_date']}")
-            st.markdown(f"- Features: {model_metadata['n_features']}")
+        st.markdown("**Data Sources:**")
+        st.markdown("- Weather: Open-Meteo API")
+        st.markdown("- Demand: REE REData API")
     
     def _render_quality_page(self):
         """Render the quality and accuracy page."""
@@ -524,34 +528,42 @@ class DashboardApp:
     def _load_evaluation_data(self) -> Optional[Dict[str, Any]]:
         """Load evaluation data from reports."""
         try:
+            # Find the latest scoring run directory
+            scoring_dirs = [d for d in self.reports_dir.glob("scoring_*") if d.is_dir()]
+            if not scoring_dirs:
+                return None
+            
+            # Get the most recent scoring run
+            latest_scoring_dir = max(scoring_dirs, key=lambda x: x.stat().st_mtime)
+            
             # Load metrics
-            metrics_file = self.reports_dir / "metrics_latest.json"
+            metrics_file = latest_scoring_dir / "metrics.json"
             metrics = {}
             if metrics_file.exists():
                 with open(metrics_file, 'r') as f:
                     metrics = json.load(f)
             
             # Load horizon metrics
-            horizon_file = self.reports_dir / "metrics_by_horizon.csv"
+            horizon_file = latest_scoring_dir / "metrics_by_horizon.csv"
             horizon_metrics = None
             if horizon_file.exists():
                 horizon_metrics = pd.read_csv(horizon_file)
             
             # Load residuals
-            residuals_file = self.reports_dir / "residuals_latest.parquet"
+            residuals_file = latest_scoring_dir / "residuals.parquet"
             residuals = None
             if residuals_file.exists():
                 residuals = pd.read_parquet(residuals_file)
             
             # Load baseline metrics
-            baseline_file = self.reports_dir / "baseline_metrics.json"
+            baseline_file = latest_scoring_dir / "baseline_metrics.json"
             baseline = {}
             if baseline_file.exists():
                 with open(baseline_file, 'r') as f:
                     baseline = json.load(f)
             
             # Load scoring summary
-            summary_file = self.reports_dir / "scoring_summary.json"
+            summary_file = latest_scoring_dir / "scoring_summary.json"
             summary = {}
             if summary_file.exists():
                 with open(summary_file, 'r') as f:
@@ -577,28 +589,33 @@ class DashboardApp:
         col1, col2, col3, col4 = st.columns(4)
         
         with col1:
-            st.metric(
-                "Evaluation Window",
-                f"{summary.get('evaluation_window_hours', 'N/A')} hours"
-            )
+            eval_window = summary.get('evaluation_window_hours')
+            if eval_window is not None:
+                st.metric("Evaluation Window", f"{eval_window} hours")
+            else:
+                st.metric("Evaluation Window", "N/A")
         
         with col2:
-            st.metric(
-                "Data Points",
-                f"{summary.get('n_evaluation_points', 'N/A')}"
-            )
+            n_points = summary.get('n_evaluation_points')
+            if n_points is not None:
+                st.metric("Data Points", f"{n_points}")
+            else:
+                st.metric("Data Points", "N/A")
         
         with col3:
-            st.metric(
-                "Date Range",
-                f"{summary.get('evaluation_start', 'N/A')} to {summary.get('evaluation_end', 'N/A')}"
-            )
+            start_date = summary.get('evaluation_start')
+            end_date = summary.get('evaluation_end')
+            if start_date and end_date:
+                st.metric("Date Range", f"{start_date} to {end_date}")
+            else:
+                st.metric("Date Range", "N/A")
         
         with col4:
-            st.metric(
-                "Model Version",
-                summary.get('model_version', 'N/A')
-            )
+            model_version = summary.get('model_version')
+            if model_version:
+                st.metric("Model Version", model_version)
+            else:
+                st.metric("Model Version", "N/A")
     
     def _render_horizon_metrics(self, evaluation_data: Dict[str, Any]):
         """Render metrics by horizon."""
@@ -708,16 +725,16 @@ class DashboardApp:
         overall_metrics = metrics.get('overall_metrics', {})
         comparison_data.append({
             'Metric': 'Overall MAE',
-            'Model': overall_metrics.get('mae', 'N/A'),
-            'Naive': baseline.get('naive_mae', 'N/A'),
-            'Seasonal Naive': baseline.get('seasonal_naive_mae', 'N/A')
+            'Model': format_metric(overall_metrics.get('mae'), ".0f"),
+            'Naive': format_metric(baseline.get('naive_mae'), ".0f"),
+            'Seasonal Naive': format_metric(baseline.get('seasonal_naive_mae'), ".0f")
         })
         
         comparison_data.append({
             'Metric': 'Overall RMSE',
-            'Model': overall_metrics.get('rmse', 'N/A'),
-            'Naive': baseline.get('naive_rmse', 'N/A'),
-            'Seasonal Naive': baseline.get('seasonal_naive_rmse', 'N/A')
+            'Model': format_metric(overall_metrics.get('rmse'), ".0f"),
+            'Naive': format_metric(baseline.get('naive_rmse'), ".0f"),
+            'Seasonal Naive': format_metric(baseline.get('seasonal_naive_rmse'), ".0f")
         })
         
         df = pd.DataFrame(comparison_data)

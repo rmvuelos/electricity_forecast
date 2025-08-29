@@ -8,14 +8,16 @@ Usage:
     python scripts/run_scoring.py
 
 Output:
-    - Forecast results: data/forecasts/forecast_YYYYMMDD_HHMM.parquet
-    - Progress log: data/forecasts/progress_YYYYMMDD_HHMM.json
-    - Scoring summary: reports/scoring_summary.json
-    - Metrics: reports/metrics_latest.json
-    - Horizon metrics: reports/metrics_by_horizon.csv
-    - Residuals: reports/residuals_latest.parquet
-    - Baseline metrics: reports/baseline_metrics.json
-    - HTML report: reports/scoring_evaluation.html
+    - All results saved in run-specific directory: reports/scoring_YYYYMMDD_HHMM/
+      - Forecast results: forecast.parquet
+      - Progress log: progress.json
+      - Scoring summary: scoring_summary.json
+      - Metrics: metrics.json
+      - Horizon metrics: metrics_by_horizon.csv
+      - Residuals: residuals.parquet
+      - Baseline metrics: baseline_metrics.json
+      - HTML report: scoring_evaluation.html
+      - Visualization plots: scoring_plots.png
     - Terminal summary with performance metrics
 """
 
