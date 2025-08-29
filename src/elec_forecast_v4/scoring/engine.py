@@ -79,17 +79,17 @@ class ScoringEngine:
         self.logger.info("Starting Module 6 - Scoring & Evaluation")
         
         try:
-            # Load latest model
-            model, model_metadata = self._load_latest_model()
+            # Load latest models
+            models, model_metadata = self._load_latest_model()
             
             # Load and prepare data
             raw_data = self._load_raw_data()
             
             # Generate forecasts
-            forecast_results = self._generate_forecasts(model, raw_data, model_metadata)
+            forecast_results = self._generate_forecasts(models, raw_data, model_metadata)
             
             # Evaluate performance
-            evaluation_results = self._evaluate_performance(model, raw_data)
+            evaluation_results = self._evaluate_performance(models, raw_data)
             
             # Save results
             saved_files = self._save_results(forecast_results, evaluation_results, model_metadata)
@@ -120,28 +120,41 @@ class ScoringEngine:
             self.logger.error(f"Scoring failed: {e}")
             raise
     
-    def _load_latest_model(self) -> Tuple[Any, Dict[str, Any]]:
-        """Load the most recent trained model."""
-        # Find latest model file
-        model_files = list(self.models_dir.glob("model_lgbm_global_*.pkl"))
-        if not model_files:
-            raise FileNotFoundError(f"No model files found in {self.models_dir}")
-        
-        latest_model_file = max(model_files, key=lambda x: x.stat().st_mtime)
-        
-        # Load model
-        with open(latest_model_file, 'rb') as f:
-            model = pickle.load(f)
-        
-        # Load metadata
+    def _load_latest_model(self) -> Tuple[Dict[int, Any], Dict[str, Any]]:
+        """Load the most recent trained models (per-horizon and global)."""
+        # Load metadata first to get model paths
         metadata_file = self.models_dir / "model_metadata.json"
-        if metadata_file.exists():
-            model_metadata = load_json_artifact(metadata_file, self.logger)
-        else:
-            model_metadata = {'model_path': str(latest_model_file)}
+        if not metadata_file.exists():
+            raise FileNotFoundError(f"Model metadata not found at {metadata_file}")
         
-        self.logger.info(f"Loaded model: {latest_model_file}")
-        return model, model_metadata
+        model_metadata = load_json_artifact(metadata_file, self.logger)
+        
+        # Load global model for forecasting and horizon models for evaluation
+        models = {}
+        global_model = None
+        model_paths = model_metadata.get('model_paths', {})
+        
+        for horizon_str, model_path in model_paths.items():
+            horizon = int(horizon_str) if horizon_str != 'global' else 'global'
+            model_file = Path(model_path)
+            
+            if not model_file.exists():
+                self.logger.warning(f"Model file not found: {model_file}")
+                continue
+            
+            with open(model_file, 'rb') as f:
+                if horizon_str == 'global':
+                    global_model = pickle.load(f)
+                    self.logger.info(f"Loaded global model: {model_file}")
+                else:
+                    models[horizon] = pickle.load(f)
+                    self.logger.info(f"Loaded model for horizon {horizon}: {model_file}")
+        
+        if global_model is None:
+            raise FileNotFoundError(f"Global model not found in {self.models_dir}")
+        
+        self.logger.info(f"Loaded global model and {len(models)} horizon models")
+        return {'global': global_model, 'horizons': models}, model_metadata
     
     def _load_raw_data(self) -> Dict[str, pd.DataFrame]:
         """Load raw demand and weather data."""
@@ -169,10 +182,10 @@ class ScoringEngine:
             'weather': weather_df
         }
     
-    def _generate_forecasts(self, model: Any, raw_data: Dict[str, pd.DataFrame], 
+    def _generate_forecasts(self, models: Dict[str, Any], raw_data: Dict[str, pd.DataFrame], 
                           model_metadata: Dict[str, Any]) -> ForecastResults:
-        """Generate forecasts using vectorized feature engineering."""
-        self.logger.info("Generating forecasts...")
+        """Generate forecasts using per-horizon models."""
+        self.logger.info("Generating forecasts using per-horizon models...")
         
         # Get latest data timestamp
         latest_demand = raw_data['demand']['timestamp'].max()
@@ -194,8 +207,24 @@ class ScoringEngine:
         # Remove timestamp column before making predictions
         forecast_features_for_prediction = forecast_features.drop('timestamp', axis=1, errors='ignore')
         
-        # Make predictions
-        predictions = model.predict(forecast_features_for_prediction)
+        # Make predictions using per-horizon models
+        predictions = []
+        horizon_models = models['horizons']
+        available_horizons = sorted(horizon_models.keys())
+        
+        for i, horizon in enumerate(range(1, self.forecast_horizon + 1)):
+            # Find the closest available horizon model
+            closest_horizon = min(available_horizons, key=lambda x: abs(x - horizon))
+            model = horizon_models[closest_horizon]
+            
+            # Get the feature row for this horizon
+            horizon_features = forecast_features_for_prediction.iloc[i:i+1]
+            
+            # Make prediction
+            prediction = model.predict(horizon_features)[0]
+            predictions.append(prediction)
+            
+            self.logger.debug(f"Horizon {horizon}: using model h{closest_horizon:02d}, prediction: {prediction:.2f}")
         
         # Create forecast results
         forecast_df = pd.DataFrame({
@@ -204,7 +233,7 @@ class ScoringEngine:
             'y_hat': predictions
         })
         
-        self.logger.info(f"Generated forecasts for {len(forecast_df)} timepoints")
+        self.logger.info(f"Generated forecasts for {len(forecast_df)} timepoints using {len(horizon_models)} horizon models")
         
         return ForecastResults(
             forecast_df=forecast_df,
@@ -212,13 +241,13 @@ class ScoringEngine:
             latest_weather=latest_weather,
             forecast_start=forecast_start,
             forecast_end=forecast_timestamps[-1],
-            model_path=model_metadata.get('model_path', 'unknown'),
+            model_path=f"per_horizon_models_{len(horizon_models)}_models",
             model_version=model_metadata.get('training_date', 'unknown')
         )
     
-    def _evaluate_performance(self, model: Any, raw_data: Dict[str, pd.DataFrame]) -> EvaluationResults:
-        """Evaluate model performance on the evaluation window."""
-        self.logger.info("Evaluating model performance...")
+    def _evaluate_performance(self, models: Dict[str, Any], raw_data: Dict[str, pd.DataFrame]) -> EvaluationResults:
+        """Evaluate model performance on the evaluation window using per-horizon models."""
+        self.logger.info("Evaluating model performance using per-horizon models...")
         
         # Prepare evaluation data
         eval_demand, eval_weather = prepare_evaluation_data(
@@ -233,12 +262,27 @@ class ScoringEngine:
         # Remove timestamp and target columns before making predictions
         eval_features_for_prediction = eval_features.drop(['timestamp', 'demand_mw'], axis=1, errors='ignore')
         
-        # Make predictions for evaluation period
-        eval_predictions = model.predict(eval_features_for_prediction)
+        # Make predictions for evaluation period using per-horizon models
+        predictions = []
+        horizon_models = models['horizons']
+        available_horizons = sorted(horizon_models.keys())
+        
+        for i, row in eval_features_for_prediction.iterrows():
+            horizon = eval_features.iloc[i]['horizon']
+            # Find the closest available horizon model
+            closest_horizon = min(available_horizons, key=lambda x: abs(x - horizon))
+            model = horizon_models[closest_horizon]
+            
+            # Get the feature row for this prediction
+            horizon_features = eval_features_for_prediction.iloc[i:i+1]
+            
+            # Make prediction
+            prediction = model.predict(horizon_features)[0]
+            predictions.append(prediction)
         
         # Calculate metrics
         actual_values = eval_features['demand_mw'].values
-        predicted_values = eval_predictions
+        predicted_values = predictions
         horizon_values = eval_features['horizon'].values
         
         # Evaluate performance

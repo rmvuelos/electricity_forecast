@@ -6,7 +6,7 @@ Pure functions for evaluating model performance and calculating metrics.
 
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Any, Tuple
+from typing import Dict, List, Any, Tuple, Union
 from datetime import datetime, timedelta
 import logging
 from sklearn.metrics import mean_absolute_error, mean_squared_error
@@ -14,7 +14,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error
 from .utils import calculate_improvement_percentage
 
 
-def evaluate_model_performance(predictions: np.ndarray, 
+def evaluate_model_performance(predictions: Union[np.ndarray, List[float]], 
                              actuals: np.ndarray,
                              horizons: np.ndarray,
                              evaluation_metrics: List[str]) -> Tuple[Dict[str, float], Dict[int, Dict[str, float]]]:
@@ -22,7 +22,7 @@ def evaluate_model_performance(predictions: np.ndarray,
     Evaluate model performance across all horizons.
     
     Args:
-        predictions: Model predictions
+        predictions: Model predictions (numpy array or list)
         actuals: Actual values
         horizons: Horizon values for each prediction
         evaluation_metrics: List of metrics to calculate
@@ -30,6 +30,10 @@ def evaluate_model_performance(predictions: np.ndarray,
     Returns:
         Tuple of (overall_metrics, horizon_metrics)
     """
+    # Convert predictions to numpy array if it's a list
+    if isinstance(predictions, list):
+        predictions = np.array(predictions)
+    
     # Overall metrics
     overall_metrics = {}
     if 'mae' in evaluation_metrics:

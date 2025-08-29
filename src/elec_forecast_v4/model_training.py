@@ -51,13 +51,13 @@ class ModelTrainer:
         df = self._load_features()
         
         # Prepare data for training
-        X, y, horizons = self._prepare_training_data(df)
+        X, y, horizons, timestamps = self._prepare_training_data(df)
         
         # Check if tuning is enabled
         tuning_best_score = None
         if getattr(config, 'tuning_enabled', False):
             self.logger.info("Hyperparameter tuning enabled")
-            best_params, tuning_best_score = self._tune_hyperparameters(X, y, horizons)
+            best_params, tuning_best_score = self._tune_hyperparameters(X, y, horizons, timestamps)
             model_params = best_params
         else:
             # Check if we have config parameters
@@ -74,22 +74,23 @@ class ModelTrainer:
             
             model_params = self._get_default_params()
         
-        # Train final model
-        model, train_results = self._train_final_model(X, y, horizons, model_params)
+        # Train per-horizon models
+        horizon_models, train_results = self._train_per_horizon_models(X, y, horizons, timestamps, model_params)
         
-        # Evaluate model
-        evaluation_results = self._evaluate_model(model, X, y, horizons)
+        # Evaluate models on holdout
+        evaluation_results = self._evaluate_models_holdout(horizon_models, X, y, horizons, timestamps)
         
-        # Save model and metadata
-        model_path = self._save_model(model, model_params)
-        metadata = self._save_metadata(model_path, train_results, evaluation_results, model_params)
+        # Save models and metadata
+        model_paths = self._save_models(horizon_models, model_params)
+        metadata = self._save_metadata(model_paths, train_results, evaluation_results, model_params)
         
         results = {
-            'model_path': model_path,
+            'model_paths': model_paths,
             'metadata': metadata,
             'train_results': train_results,
             'evaluation_results': evaluation_results,
-            'model_params': model_params
+            'model_params': model_params,
+            'horizon_models': horizon_models
         }
         
         # Add tuning best score if available
@@ -113,18 +114,19 @@ class ModelTrainer:
         
         return df
     
-    def _prepare_training_data(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series, pd.Series]:
-        """Prepare data for training with horizon features."""
+    def _prepare_training_data(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series, pd.Series, pd.Series]:
+        """Prepare data for training with horizon features, preserving temporal order."""
         # Remove rows with NaN values
-        df_clean = df.dropna()
+        df_clean = df.dropna().sort_values('timestamp').reset_index(drop=True)
         
         # Create horizon features (1-72 hours ahead)
         horizons = getattr(config, 'train_horizons', list(range(1, 73)))
         
-        # Create training data with horizon expansion
+        # Create training data with horizon expansion, preserving original timestamps
         X_list = []
         y_list = []
         horizon_list = []
+        timestamp_list = []
         
         for horizon in horizons:
             # Shift target by horizon
@@ -134,8 +136,8 @@ class ModelTrainer:
             X_horizon = df_clean.copy()
             X_horizon['horizon'] = horizon
             
-            # Remove target and timestamp columns
-            X_horizon = X_horizon.drop(['demand_mw', 'timestamp'], axis=1, errors='ignore')
+            # Keep timestamp for temporal splitting, remove target
+            X_horizon = X_horizon.drop(['demand_mw'], axis=1, errors='ignore')
             
             # Remove rows where we don't have future target values
             valid_mask = ~y_horizon.isna()
@@ -145,34 +147,44 @@ class ModelTrainer:
             X_list.append(X_horizon)
             y_list.append(y_horizon)
             horizon_list.extend([horizon] * len(y_horizon))
+            timestamp_list.extend(X_horizon['timestamp'].tolist())
         
         # Combine all horizons
         X = pd.concat(X_list, ignore_index=True)
         y = pd.concat(y_list, ignore_index=True)
         horizons_series = pd.Series(horizon_list)
+        timestamps_series = pd.Series(timestamp_list)
+        
+        # Sort by timestamp to maintain temporal order
+        sort_idx = timestamps_series.sort_values().index
+        X = X.iloc[sort_idx].reset_index(drop=True)
+        y = y.iloc[sort_idx].reset_index(drop=True)
+        horizons_series = horizons_series.iloc[sort_idx].reset_index(drop=True)
+        timestamps_series = timestamps_series.iloc[sort_idx].reset_index(drop=True)
         
         self.logger.info(f"Prepared training data: {len(X)} samples across {len(set(horizons))} horizons")
+        self.logger.info(f"Time range: {timestamps_series.min()} to {timestamps_series.max()}")
         
-        return X, y, horizons_series
+        return X, y, horizons_series, timestamps_series
     
     def _get_default_params(self) -> Dict[str, Any]:
-        """Get default LightGBM parameters."""
+        """Get default LightGBM parameters with conservative defaults."""
         params = {
             'objective': 'regression',
             'metric': 'rmse',
             'boosting_type': 'gbdt',
             'num_leaves': 31,
-            'learning_rate': 0.1,
-            'n_estimators': 100,
-            'max_depth': -1,
+            'learning_rate': 0.05,  # Lower learning rate for better generalization
+            'n_estimators': 500,    # Higher n_estimators to let early stopping work
+            'max_depth': 6,         # Moderate depth to prevent overfitting
             'min_child_samples': 20,
             'subsample': 0.8,
             'colsample_bytree': 0.8,
-            'reg_alpha': 0.0,
-            'reg_lambda': 0.0,
+            'reg_alpha': 0.1,       # L1 regularization
+            'reg_lambda': 0.1,      # L2 regularization
             'random_state': 42,
             'verbose': -1,
-            'early_stopping_rounds': getattr(config, 'model_early_stopping_rounds', 100)
+            'early_stopping_rounds': getattr(config, 'model_early_stopping_rounds', 50)
         }
         
         # Override with config parameters if they exist
@@ -188,8 +200,8 @@ class ModelTrainer:
         
         return params
     
-    def _tune_hyperparameters(self, X: pd.DataFrame, y: pd.Series, horizons: pd.Series) -> Tuple[Dict[str, Any], float]:
-        """Tune hyperparameters using Optuna."""
+    def _tune_hyperparameters(self, X: pd.DataFrame, y: pd.Series, horizons: pd.Series, timestamps: pd.Series) -> Tuple[Dict[str, Any], float]:
+        """Tune hyperparameters using Optuna with temporal cross-validation."""
         n_trials = getattr(config, 'tuning_trials', 50)
         
         def objective(trial):
@@ -199,7 +211,7 @@ class ModelTrainer:
                 'boosting_type': 'gbdt',
                 'num_leaves': trial.suggest_int('num_leaves', 10, 100),
                 'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
-                'n_estimators': trial.suggest_int('n_estimators', 50, 300),
+                'n_estimators': trial.suggest_int('n_estimators', 200, 1000),  # Higher range for early stopping
                 'max_depth': trial.suggest_int('max_depth', 3, 10),
                 'min_child_samples': trial.suggest_int('min_child_samples', 10, 50),
                 'subsample': trial.suggest_float('subsample', 0.6, 1.0),
@@ -207,19 +219,28 @@ class ModelTrainer:
                 'reg_alpha': trial.suggest_float('reg_alpha', 0.0, 1.0),
                 'reg_lambda': trial.suggest_float('reg_lambda', 0.0, 1.0),
                 'random_state': 42,
-                'verbose': -1
+                'verbose': -1,
+                'early_stopping_rounds': 50
             }
             
-            # Cross-validation
+            # Remove timestamp column
+            X_no_timestamp = X.drop(['timestamp'], axis=1, errors='ignore')
+            
+            # Temporal cross-validation
             cv_scores = []
             tscv = TimeSeriesSplit(n_splits=3)
             
-            for train_idx, val_idx in tscv.split(X):
-                X_train, X_val = X.iloc[train_idx], X.iloc[val_idx]
+            for train_idx, val_idx in tscv.split(X_no_timestamp):
+                X_train, X_val = X_no_timestamp.iloc[train_idx], X_no_timestamp.iloc[val_idx]
                 y_train, y_val = y.iloc[train_idx], y.iloc[val_idx]
                 
                 model = lgb.LGBMRegressor(**params)
-                model.fit(X_train, y_train)
+                model.fit(
+                    X_train, y_train,
+                    eval_set=[(X_val, y_val)],
+                    eval_metric='rmse',
+                    callbacks=[lgb.early_stopping(params['early_stopping_rounds'])]
+                )
                 
                 y_pred = model.predict(X_val)
                 rmse = np.sqrt(mean_squared_error(y_val, y_pred))
@@ -282,107 +303,254 @@ class ModelTrainer:
         
         return best_params, study.best_value
     
-    def _train_final_model(self, X: pd.DataFrame, y: pd.Series, horizons: pd.Series, 
-                          params: Dict[str, Any]) -> Tuple[lgb.LGBMRegressor, Dict[str, Any]]:
-        """Train the final model with given parameters."""
-        # Split data for final evaluation
-        train_size = int(0.8 * len(X))
-        X_train, X_val = X.iloc[:train_size], X.iloc[train_size:]
-        y_train, y_val = y.iloc[:train_size], y.iloc[train_size:]
+    def _train_per_horizon_models(self, X: pd.DataFrame, y: pd.Series, horizons: pd.Series, 
+                                 timestamps: pd.Series, params: Dict[str, Any]) -> Tuple[Dict[int, lgb.LGBMRegressor], Dict[str, Any]]:
+        """Train separate models for each horizon with proper temporal splitting."""
+        # Remove timestamp column before training
+        X_no_timestamp = X.drop(['timestamp'], axis=1, errors='ignore')
         
-        # Train model
-        model = lgb.LGBMRegressor(**params)
-        model.fit(
-            X_train, y_train,
-            eval_set=[(X_val, y_val)],
-            eval_metric='rmse'
-        )
+        # Get unique horizons
+        unique_horizons = sorted(horizons.unique())
         
-        # Predictions
-        y_train_pred = model.predict(X_train)
-        y_val_pred = model.predict(X_val)
+        # Temporal split: use last 20% of time for holdout
+        total_samples = len(X)
+        holdout_size = int(0.2 * total_samples)
+        train_val_size = total_samples - holdout_size
         
-        # Calculate metrics
-        train_rmse = np.sqrt(mean_squared_error(y_train, y_train_pred))
-        train_mae = mean_absolute_error(y_train, y_train_pred)
-        val_rmse = np.sqrt(mean_squared_error(y_val, y_val_pred))
-        val_mae = mean_absolute_error(y_val, y_val_pred)
+        # Split by time (not by row order)
+        train_val_mask = timestamps <= timestamps.iloc[train_val_size - 1]
+        holdout_mask = ~train_val_mask
         
+        X_train_val = X_no_timestamp[train_val_mask]
+        y_train_val = y[train_val_mask]
+        horizons_train_val = horizons[train_val_mask]
+        timestamps_train_val = timestamps[train_val_mask]
+        
+        X_holdout = X_no_timestamp[holdout_mask]
+        y_holdout = y[holdout_mask]
+        horizons_holdout = horizons[holdout_mask]
+        timestamps_holdout = timestamps[holdout_mask]
+        
+        self.logger.info(f"Temporal split - Train/Val: {len(X_train_val)}, Holdout: {len(X_holdout)}")
+        self.logger.info(f"Train/Val time range: {timestamps_train_val.min()} to {timestamps_train_val.max()}")
+        self.logger.info(f"Holdout time range: {timestamps_holdout.min()} to {timestamps_holdout.max()}")
+        
+        # Train models for each horizon
+        horizon_models = {}
+        horizon_train_results = {}
+        
+        for horizon in unique_horizons:
+            self.logger.info(f"Training model for horizon {horizon}")
+            
+            # Get data for this horizon
+            horizon_mask = horizons_train_val == horizon
+            X_horizon = X_train_val[horizon_mask]
+            y_horizon = y_train_val[horizon_mask]
+            
+            if len(X_horizon) == 0:
+                self.logger.warning(f"No data for horizon {horizon}, skipping")
+                continue
+            
+            # Further split train/val for this horizon (80/20 of train_val data)
+            horizon_train_size = int(0.8 * len(X_horizon))
+            X_h_train = X_horizon.iloc[:horizon_train_size]
+            y_h_train = y_horizon.iloc[:horizon_train_size]
+            X_h_val = X_horizon.iloc[horizon_train_size:]
+            y_h_val = y_horizon.iloc[horizon_train_size:]
+            
+            # Train model with early stopping
+            model = lgb.LGBMRegressor(**params)
+            model.fit(
+                X_h_train, y_h_train,
+                eval_set=[(X_h_val, y_h_val)],
+                eval_metric='rmse',
+                callbacks=[lgb.early_stopping(params['early_stopping_rounds'])]
+            )
+            
+            # Predictions
+            y_h_train_pred = model.predict(X_h_train)
+            y_h_val_pred = model.predict(X_h_val)
+            
+            # Calculate metrics
+            train_rmse = np.sqrt(mean_squared_error(y_h_train, y_h_train_pred))
+            train_mae = mean_absolute_error(y_h_train, y_h_train_pred)
+            val_rmse = np.sqrt(mean_squared_error(y_h_val, y_h_val_pred))
+            val_mae = mean_absolute_error(y_h_val, y_h_val_pred)
+            
+            horizon_train_results[horizon] = {
+                'train_rmse': train_rmse,
+                'train_mae': train_mae,
+                'val_rmse': val_rmse,
+                'val_mae': val_mae,
+                'train_size': len(X_h_train),
+                'val_size': len(X_h_val),
+                'feature_importance': dict(zip(X_horizon.columns, model.feature_importances_))
+            }
+            
+            horizon_models[horizon] = model
+            
+            self.logger.info(f"Horizon {horizon} - Train RMSE: {train_rmse:.2f}, Val RMSE: {val_rmse:.2f}")
+        
+        # Aggregate results
         train_results = {
-            'train_rmse': train_rmse,
-            'train_mae': train_mae,
-            'val_rmse': val_rmse,
-            'val_mae': val_mae,
-            'train_size': len(X_train),
-            'val_size': len(X_val),
-            'feature_importance': dict(zip(X.columns, model.feature_importances_))
+            'horizon_results': horizon_train_results,
+            'total_models': len(horizon_models),
+            'train_val_size': len(X_train_val),
+            'holdout_size': len(X_holdout),
+            'train_val_time_range': f"{timestamps_train_val.min()} to {timestamps_train_val.max()}",
+            'holdout_time_range': f"{timestamps_holdout.min()} to {timestamps_holdout.max()}"
         }
         
-        self.logger.info(f"Final model - Train RMSE: {train_rmse:.2f}, Val RMSE: {val_rmse:.2f}")
-        
-        return model, train_results
+        return horizon_models, train_results
     
-    def _evaluate_model(self, model: lgb.LGBMRegressor, X: pd.DataFrame, y: pd.Series, 
-                       horizons: pd.Series) -> Dict[str, Any]:
-        """Evaluate model performance by horizon."""
-        # Predictions
-        y_pred = model.predict(X)
+    def _evaluate_models_holdout(self, horizon_models: Dict[int, lgb.LGBMRegressor], 
+                                X: pd.DataFrame, y: pd.Series, horizons: pd.Series, 
+                                timestamps: pd.Series) -> Dict[str, Any]:
+        """Evaluate models on holdout set with meaningful baseline."""
+        # Remove timestamp column
+        X_no_timestamp = X.drop(['timestamp'], axis=1, errors='ignore')
+        
+        # Get holdout data (last 20% by time)
+        total_samples = len(X)
+        holdout_size = int(0.2 * total_samples)
+        train_val_size = total_samples - holdout_size
+        
+        # Split by time
+        train_val_mask = timestamps <= timestamps.iloc[train_val_size - 1]
+        holdout_mask = ~train_val_mask
+        
+        X_holdout = X_no_timestamp[holdout_mask]
+        y_holdout = y[holdout_mask]
+        horizons_holdout = horizons[holdout_mask]
+        timestamps_holdout = timestamps[holdout_mask]
+        
+        # Get original data for baseline calculation
+        df_original = self._load_features()
+        df_original = df_original.sort_values('timestamp').reset_index(drop=True)
+        
+        # Calculate predictions for each horizon
+        horizon_predictions = {}
+        horizon_baselines = {}
+        
+        for horizon in sorted(horizon_models.keys()):
+            # Get holdout data for this horizon
+            horizon_mask = horizons_holdout == horizon
+            if not horizon_mask.any():
+                continue
+                
+            X_h_holdout = X_holdout[horizon_mask]
+            y_h_holdout = y_holdout[horizon_mask]
+            timestamps_h_holdout = timestamps_holdout[horizon_mask]
+            
+            # Model predictions
+            model = horizon_models[horizon]
+            y_pred_horizon = model.predict(X_h_holdout)
+            horizon_predictions[horizon] = y_pred_horizon
+            
+            # Seasonal naive baseline: y(t) = y(t-24) for same hour
+            baseline_predictions = []
+            for ts in timestamps_h_holdout:
+                # Find the same hour 24 hours ago
+                baseline_ts = ts - pd.Timedelta(hours=24)
+                baseline_mask = df_original['timestamp'] == baseline_ts
+                
+                if baseline_mask.any():
+                    baseline_val = df_original.loc[baseline_mask, 'demand_mw'].iloc[0]
+                    baseline_predictions.append(baseline_val)
+                else:
+                    # If no exact match, use the closest available time
+                    time_diff = abs(df_original['timestamp'] - baseline_ts)
+                    closest_idx = time_diff.idxmin()
+                    baseline_val = df_original.loc[closest_idx, 'demand_mw']
+                    baseline_predictions.append(baseline_val)
+            
+            horizon_baselines[horizon] = baseline_predictions
         
         # Calculate overall metrics
-        overall_rmse = np.sqrt(mean_squared_error(y, y_pred))
-        overall_mae = mean_absolute_error(y, y_pred)
+        all_y_true = []
+        all_y_pred = []
+        all_y_baseline = []
         
-        # Calculate metrics by horizon
         horizon_metrics = {}
-        for horizon in sorted(horizons.unique()):
-            horizon_mask = horizons == horizon
-            y_horizon = y[horizon_mask]
-            y_pred_horizon = y_pred[horizon_mask]
+        for horizon in sorted(horizon_models.keys()):
+            if horizon not in horizon_predictions:
+                continue
+                
+            horizon_mask = horizons_holdout == horizon
+            y_h_holdout = y_holdout[horizon_mask]
+            y_pred_horizon = horizon_predictions[horizon]
+            y_baseline_horizon = horizon_baselines[horizon]
             
-            horizon_rmse = np.sqrt(mean_squared_error(y_horizon, y_pred_horizon))
-            horizon_mae = mean_absolute_error(y_horizon, y_pred_horizon)
+            # Horizon-specific metrics
+            horizon_rmse = np.sqrt(mean_squared_error(y_h_holdout, y_pred_horizon))
+            horizon_mae = mean_absolute_error(y_h_holdout, y_pred_horizon)
+            baseline_mae = mean_absolute_error(y_h_holdout, y_baseline_horizon)
             
             horizon_metrics[horizon] = {
                 'rmse': horizon_rmse,
                 'mae': horizon_mae,
-                'n_samples': len(y_horizon)
+                'baseline_mae': baseline_mae,
+                'improvement_over_baseline': (baseline_mae - horizon_mae) / baseline_mae * 100 if baseline_mae > 0 else 0,
+                'n_samples': len(y_h_holdout)
             }
-        
-        # Calculate baseline metrics (naive forecast)
-        baseline_errors = []
-        for horizon in sorted(horizons.unique()):
-            horizon_mask = horizons == horizon
-            y_horizon = y[horizon_mask]
             
-            # Naive forecast: use current value as prediction
-            # This is a simplified baseline - in practice you'd need actual lagged values
-            baseline_mae = np.mean(np.abs(y_horizon - y_horizon.mean()))
-            baseline_errors.append(baseline_mae)
+            # Collect for overall metrics
+            all_y_true.extend(y_h_holdout.tolist())
+            all_y_pred.extend(y_pred_horizon.tolist())
+            all_y_baseline.extend(y_baseline_horizon)
         
-        baseline_mae = np.mean(baseline_errors)
+        # Overall metrics
+        overall_rmse = np.sqrt(mean_squared_error(all_y_true, all_y_pred))
+        overall_mae = mean_absolute_error(all_y_true, all_y_pred)
+        overall_baseline_mae = mean_absolute_error(all_y_true, all_y_baseline)
         
         evaluation_results = {
             'overall_rmse': overall_rmse,
             'overall_mae': overall_mae,
+            'overall_baseline_mae': overall_baseline_mae,
+            'overall_improvement_over_baseline': (overall_baseline_mae - overall_mae) / overall_baseline_mae * 100 if overall_baseline_mae > 0 else 0,
             'horizon_metrics': horizon_metrics,
-            'baseline_mae': baseline_mae,
-            'improvement_over_baseline': (baseline_mae - overall_mae) / baseline_mae * 100
+            'holdout_size': len(X_holdout),
+            'holdout_time_range': f"{timestamps_holdout.min()} to {timestamps_holdout.max()}",
+            'evaluation_type': 'out-of-sample'
         }
+        
+        self.logger.info(f"Holdout evaluation - Overall MAE: {overall_mae:.2f}, Baseline MAE: {overall_baseline_mae:.2f}")
+        self.logger.info(f"Improvement over baseline: {evaluation_results['overall_improvement_over_baseline']:.1f}%")
         
         return evaluation_results
     
-    def _save_model(self, model: lgb.LGBMRegressor, params: Dict[str, Any]) -> str:
-        """Save the trained model."""
+    def _save_models(self, horizon_models: Dict[int, lgb.LGBMRegressor], params: Dict[str, Any]) -> Dict[int, str]:
+        """Save the trained models for each horizon."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-        model_path = self.models_dir / f"model_lgbm_global_{timestamp}.pkl"
+        model_paths = {}
         
-        with open(model_path, 'wb') as f:
-            pickle.dump(model, f)
+        for horizon, model in horizon_models.items():
+            model_path = self.models_dir / f"model_lgbm_h{horizon:02d}_{timestamp}.pkl"
+            
+            with open(model_path, 'wb') as f:
+                pickle.dump(model, f)
+            
+            model_paths[horizon] = str(model_path)
+            self.logger.info(f"Model for horizon {horizon} saved to: {model_path}")
         
-        self.logger.info(f"Model saved to: {model_path}")
-        return str(model_path)
+        # Save a global model (average of all horizons) for backward compatibility
+        # This is a simplified approach - in practice you might want a more sophisticated ensemble
+        global_model_path = self.models_dir / f"model_lgbm_global_{timestamp}.pkl"
+        
+        # For now, save the first model as global (this will be updated in scoring)
+        first_horizon = list(horizon_models.keys())[0]
+        global_model = horizon_models[first_horizon]
+        
+        with open(global_model_path, 'wb') as f:
+            pickle.dump(global_model, f)
+        
+        model_paths['global'] = str(global_model_path)
+        self.logger.info(f"Global model saved to: {global_model_path}")
+        
+        return model_paths
     
-    def _save_metadata(self, model_path: str, train_results: Dict[str, Any], 
+    def _save_metadata(self, model_paths: Dict[int, str], train_results: Dict[str, Any], 
                       evaluation_results: Dict[str, Any], model_params: Dict[str, Any]) -> Dict[str, Any]:
         """Save model metadata."""
         # Convert numpy types to Python types for JSON serialization
@@ -394,23 +562,40 @@ class ModelTrainer:
             elif isinstance(obj, np.ndarray):
                 return obj.tolist()
             elif isinstance(obj, dict):
-                return {str(key) if isinstance(key, np.integer) else key: convert_numpy_types(value) 
-                       for key, value in obj.items()}
+                converted_dict = {}
+                for key, value in obj.items():
+                    # Convert key to string if it's a numpy integer
+                    if isinstance(key, (np.integer, np.int64)):
+                        converted_key = str(int(key))
+                    else:
+                        converted_key = key
+                    converted_dict[converted_key] = convert_numpy_types(value)
+                return converted_dict
             elif isinstance(obj, list):
                 return [convert_numpy_types(item) for item in obj]
             else:
                 return obj
         
+        # Get feature count from first horizon model
+        first_horizon = list(train_results['horizon_results'].keys())[0]
+        feature_count = len(train_results['horizon_results'][first_horizon]['feature_importance'])
+        
         metadata = {
-            'model_path': model_path,
+            'model_paths': model_paths,
             'training_date': datetime.now().isoformat(),
             'model_params': convert_numpy_types(model_params),
             'train_results': convert_numpy_types(train_results),
             'evaluation_results': convert_numpy_types(evaluation_results),
-            'feature_count': len(train_results['feature_importance']),
-            'training_samples': train_results['train_size'],
-            'validation_samples': train_results['val_size']
+            'feature_count': feature_count,
+            'total_models': train_results['total_models'],
+            'train_val_size': train_results['train_val_size'],
+            'holdout_size': train_results['holdout_size'],
+            'train_val_time_range': train_results['train_val_time_range'],
+            'holdout_time_range': train_results['holdout_time_range']
         }
+        
+        # Convert the entire metadata to ensure no numpy types remain
+        metadata = convert_numpy_types(metadata)
         
         metadata_path = self.models_dir / "model_metadata.json"
         with open(metadata_path, 'w') as f:
@@ -466,49 +651,30 @@ class ModelTrainer:
     <div class="container">
         <h1>📊 Model Training Report</h1>
         <p><strong>Training Date:</strong> {metadata['training_date']}</p>
-        <p><strong>Model Path:</strong> {metadata['model_path']}</p>
+        <p><strong>Total Models:</strong> {metadata['total_models']}</p>
+        <p><strong>Global Model Path:</strong> {metadata['model_paths']['global']}</p>
         
         <h2>📈 Training Summary</h2>
         <div class="metric-grid">
             <div class="metric-card">
-                <div class="metric-value">{metadata['training_samples']:,}</div>
-                <div class="metric-label">Training Samples</div>
+                <div class="metric-value">{metadata['train_val_size']:,}</div>
+                <div class="metric-label">Train/Val Samples</div>
             </div>
             <div class="metric-card">
-                <div class="metric-value">{metadata['validation_samples']:,}</div>
-                <div class="metric-label">Validation Samples</div>
+                <div class="metric-value">{metadata['holdout_size']:,}</div>
+                <div class="metric-label">Holdout Samples</div>
             </div>
             <div class="metric-card">
                 <div class="metric-value">{metadata['feature_count']}</div>
                 <div class="metric-label">Features Used</div>
             </div>
             <div class="metric-card">
-                <div class="metric-value">{len(eval_results['horizon_metrics'])}</div>
-                <div class="metric-label">Forecasting Horizons</div>
+                <div class="metric-value">{metadata['total_models']}</div>
+                <div class="metric-label">Models Trained</div>
             </div>
         </div>
         
-        <h2>🎯 Model Performance</h2>
-        <div class="metric-grid">
-            <div class="metric-card">
-                <div class="metric-value">{train_results['train_rmse']:.2f}</div>
-                <div class="metric-label">Train RMSE</div>
-            </div>
-            <div class="metric-card">
-                <div class="metric-value">{train_results['train_mae']:.2f}</div>
-                <div class="metric-label">Train MAE</div>
-            </div>
-            <div class="metric-card">
-                <div class="metric-value">{train_results['val_rmse']:.2f}</div>
-                <div class="metric-label">Validation RMSE</div>
-            </div>
-            <div class="metric-card">
-                <div class="metric-value">{train_results['val_mae']:.2f}</div>
-                <div class="metric-label">Validation MAE</div>
-            </div>
-        </div>
-        
-        <h2>📊 Overall Performance</h2>
+        <h2>🎯 Holdout Performance (Out-of-Sample)</h2>
         <div class="metric-grid">
             <div class="metric-card">
                 <div class="metric-value">{eval_results['overall_rmse']:.2f}</div>
@@ -519,14 +685,16 @@ class ModelTrainer:
                 <div class="metric-label">Overall MAE</div>
             </div>
             <div class="metric-card">
-                <div class="metric-value">{eval_results['baseline_mae']:.2f}</div>
+                <div class="metric-value">{eval_results['overall_baseline_mae']:.2f}</div>
                 <div class="metric-label">Baseline MAE</div>
             </div>
             <div class="metric-card">
-                <div class="metric-value">{eval_results['improvement_over_baseline']:.1f}%</div>
+                <div class="metric-value">{eval_results['overall_improvement_over_baseline']:.1f}%</div>
                 <div class="metric-label">Improvement</div>
             </div>
         </div>
+        
+
         
         <h2>⏰ Performance by Horizon</h2>
         <div class="horizon-metrics">
@@ -539,8 +707,9 @@ class ModelTrainer:
             html_content += f"""
             <div class="horizon-card">
                 <div class="horizon-title">Horizon {horizon}h</div>
-                <div class="horizon-value">RMSE: {metrics['rmse']:.2f}</div>
                 <div class="horizon-value">MAE: {metrics['mae']:.2f}</div>
+                <div class="horizon-value">Baseline: {metrics['baseline_mae']:.2f}</div>
+                <div class="horizon-value">Improvement: {metrics['improvement_over_baseline']:.1f}%</div>
                 <div style="font-size: 12px; color: #7f8c8d;">{metrics['n_samples']} samples</div>
             </div>
 """
@@ -552,8 +721,9 @@ class ModelTrainer:
         <div class="feature-importance">
 """
         
-        # Add feature importance
-        feature_importance = train_results['feature_importance']
+        # Add feature importance from first horizon model
+        first_horizon = list(train_results['horizon_results'].keys())[0]
+        feature_importance = train_results['horizon_results'][first_horizon]['feature_importance']
         top_features = sorted(feature_importance.items(), key=lambda x: x[1], reverse=True)[:10]
         
         for feature, importance in top_features:
@@ -625,42 +795,40 @@ class ModelTrainer:
         eval_results = results['evaluation_results']
         
         print(f"Training Date: {metadata['training_date']}")
-        print(f"Model Path: {metadata['model_path']}")
-        print(f"Training Samples: {metadata['training_samples']:,}")
-        print(f"Validation Samples: {metadata['validation_samples']:,}")
+        print(f"Total Models: {metadata['total_models']}")
+        print(f"Train/Val Samples: {metadata['train_val_size']:,}")
+        print(f"Holdout Samples: {metadata['holdout_size']:,}")
         print(f"Features Used: {metadata['feature_count']}")
+        print(f"Train/Val Time Range: {metadata['train_val_time_range']}")
+        print(f"Holdout Time Range: {metadata['holdout_time_range']}")
         
-        print(f"\nModel Performance:")
-        print(f"  Train RMSE: {train_results['train_rmse']:.2f}")
-        print(f"  Train MAE:  {train_results['train_mae']:.2f}")
-        print(f"  Val RMSE:   {train_results['val_rmse']:.2f}")
-        print(f"  Val MAE:    {train_results['val_mae']:.2f}")
-        
-        print(f"\nOverall Performance:")
+        print(f"\nHoldout Performance (Out-of-Sample):")
         print(f"  Overall RMSE: {eval_results['overall_rmse']:.2f}")
         print(f"  Overall MAE:  {eval_results['overall_mae']:.2f}")
-        print(f"  Baseline MAE: {eval_results['baseline_mae']:.2f}")
-        print(f"  Improvement:  {eval_results['improvement_over_baseline']:.1f}%")
-        
-        # Top features
-        feature_importance = train_results['feature_importance']
-        top_features = sorted(feature_importance.items(), key=lambda x: x[1], reverse=True)[:10]
-        
-        print(f"\nTop 10 Features:")
-        for feature, importance in top_features:
-            print(f"  {feature}: {importance:.4f}")
+        print(f"  Baseline MAE: {eval_results['overall_baseline_mae']:.2f}")
+        print(f"  Improvement:  {eval_results['overall_improvement_over_baseline']:.1f}%")
         
         # Horizon performance summary
         horizon_metrics = eval_results['horizon_metrics']
         horizons = sorted(horizon_metrics.keys())
         
-        print(f"\nPerformance by Horizon (sample):")
-        for horizon in horizons[:5]:  # Show first 5 horizons
+        print(f"\nPerformance by Horizon (Holdout):")
+        for horizon in horizons[:10]:  # Show first 10 horizons
             metrics = horizon_metrics[horizon]
-            print(f"  Horizon {horizon}h: RMSE={metrics['rmse']:.2f}, MAE={metrics['mae']:.2f}")
+            print(f"  Horizon {horizon:2d}h: MAE={metrics['mae']:6.2f}, Baseline={metrics['baseline_mae']:6.2f}, "
+                  f"Improvement={metrics['improvement_over_baseline']:5.1f}%")
         
-        if len(horizons) > 5:
-            print(f"  ... and {len(horizons) - 5} more horizons")
+        if len(horizons) > 10:
+            print(f"  ... and {len(horizons) - 10} more horizons")
+        
+        # Top features from first horizon model
+        first_horizon = list(train_results['horizon_results'].keys())[0]
+        feature_importance = train_results['horizon_results'][first_horizon]['feature_importance']
+        top_features = sorted(feature_importance.items(), key=lambda x: x[1], reverse=True)[:10]
+        
+        print(f"\nTop 10 Features (Horizon {first_horizon}):")
+        for feature, importance in top_features:
+            print(f"  {feature}: {importance:.4f}")
         
         print("=" * 60)
 
