@@ -46,9 +46,13 @@ class Config:
     # Logging
     log_level: str
     
+    # Model type configuration
+    model_type: str  # "global_direct" | "per_horizon" | "legacy"
+    
     # Feature Engineering settings
     fourier_daily_k: int
     fourier_weekly_k: int
+    issue_time_lags: list  # Issue-time lags for global direct model
     lags_demand_short: list
     lags_demand_daily: list
     lags_temp: list
@@ -98,6 +102,9 @@ class Config:
         """Validate configuration after initialization."""
         if self.ingestion_mode not in ["range", "last_n_days"]:
             raise ValueError("ingestion_mode must be 'range' or 'last_n_days'")
+        
+        if self.model_type not in ["global_direct", "per_horizon", "legacy"]:
+            raise ValueError("model_type must be 'global_direct', 'per_horizon', or 'legacy'")
         
         if self.ingestion_mode == "range":
             if not self.ingestion_from or not self.ingestion_to:

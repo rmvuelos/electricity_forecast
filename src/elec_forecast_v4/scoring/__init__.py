@@ -4,31 +4,33 @@ Scoring Module
 Provides functionality for generating forecasts and evaluating model performance.
 """
 
-from .engine import ScoringEngine
+from .engine import GlobalDirectScoringEngine
 from .artifacts import ScoringArtifacts, EvaluationResults, ForecastResults
 from .utils import format_metric, safe_float_format
 
+
 def main():
     """Main function to run scoring and evaluation."""
-    print("Starting Module 6 - Scoring & Evaluation...")
-    
+    print("Starting Module 6 - Global Direct Scoring & Evaluation...")
+
     # Initialize scoring engine
-    engine = ScoringEngine()
-    
+    engine = GlobalDirectScoringEngine()
+
     try:
         # Run scoring
         artifacts = engine.run_scoring()
-        
-        print("Scoring and evaluation completed successfully!")
+
+        print("Global Direct Scoring and evaluation completed successfully!")
         print(f"Results saved to: {engine.run_dir}")
-        
+
     except Exception as e:
         print(f"Scoring failed: {e}")
         raise
 
+
 __all__ = [
-    'ScoringEngine',
-    'ScoringArtifacts', 
+    'GlobalDirectScoringEngine',
+    'ScoringArtifacts',
     'EvaluationResults',
     'ForecastResults',
     'format_metric',

@@ -1,7 +1,8 @@
 """
-Scoring Engine
+Scoring Engine - Global Direct Model
 
-Main orchestration engine for scoring and evaluation operations.
+Main orchestration engine for scoring and evaluation operations using the global direct model.
+Uses issue-time lags and a single global model for all horizons.
 """
 
 import pandas as pd
@@ -14,8 +15,8 @@ from datetime import datetime, timedelta
 import logging
 
 from ..config import config
+from ..feature_engineering import GlobalDirectFeatureEngineer
 from .artifacts import ScoringArtifacts, EvaluationResults, ForecastResults
-from .features import ScoringFeatureEngineer
 from .evaluation import (
     evaluate_model_performance, 
     calculate_baseline_metrics,
@@ -32,8 +33,8 @@ from .utils import (
 )
 
 
-class ScoringEngine:
-    """Main engine for generating forecasts and evaluating model performance."""
+class GlobalDirectScoringEngine:
+    """Main engine for generating forecasts and evaluating model performance using global direct model."""
     
     def __init__(self, logger: Optional[logging.Logger] = None):
         """
@@ -56,18 +57,18 @@ class ScoringEngine:
         else:
             self.as_of = pd.Timestamp.now()
         
-        # Initialize components
-        self.feature_engineer = ScoringFeatureEngineer(self.logger)
+        # Initialize feature engineer
+        self.feature_engineer = GlobalDirectFeatureEngineer()
         
         # Create run-specific directories
-        self.run_id = f"scoring_{datetime.now().strftime('%Y%m%d_%H%M')}"
+        self.run_id = f"scoring_global_direct_{datetime.now().strftime('%Y%m%d_%H%M')}"
         self.run_dir = create_run_directory(Path(config.scoring_reports_out), self.run_id)
         
         # Setup paths
         self.models_dir = Path(config.scoring_models_in)
         self.data_dir = Path(config.data_dir)
         
-        self.logger.info(f"Initialized ScoringEngine with run ID: {self.run_id}")
+        self.logger.info(f"Initialized GlobalDirectScoringEngine with run ID: {self.run_id}")
     
     def run_scoring(self) -> ScoringArtifacts:
         """
@@ -76,20 +77,20 @@ class ScoringEngine:
         Returns:
             ScoringArtifacts with all results and metadata
         """
-        self.logger.info("Starting Module 6 - Scoring & Evaluation")
+        self.logger.info("Starting Module 6 - Global Direct Scoring & Evaluation")
         
         try:
-            # Load latest models
-            models, model_metadata = self._load_latest_model()
+            # Load global model
+            model, model_metadata = self._load_global_model()
             
             # Load and prepare data
             raw_data = self._load_raw_data()
             
             # Generate forecasts
-            forecast_results = self._generate_forecasts(models, raw_data, model_metadata)
+            forecast_results = self._generate_forecasts(model, raw_data, model_metadata)
             
             # Evaluate performance
-            evaluation_results = self._evaluate_performance(models, raw_data)
+            evaluation_results = self._evaluate_performance(model, raw_data)
             
             # Save results
             saved_files = self._save_results(forecast_results, evaluation_results, model_metadata)
@@ -113,48 +114,47 @@ class ScoringEngine:
                 saved_files=saved_files
             )
             
-            self.logger.info("Scoring and evaluation completed successfully!")
+            self.logger.info("Global Direct Scoring and evaluation completed successfully!")
             return artifacts
             
         except Exception as e:
             self.logger.error(f"Scoring failed: {e}")
             raise
     
-    def _load_latest_model(self) -> Tuple[Dict[int, Any], Dict[str, Any]]:
-        """Load the most recent trained models (per-horizon and global)."""
-        # Load metadata first to get model paths
-        metadata_file = self.models_dir / "model_metadata.json"
+    def _load_global_model(self) -> Tuple[Any, Dict[str, Any]]:
+        """Load the global direct model."""
+        # Try to load the global direct model first
+        model_files = list(self.models_dir.glob("model_global_direct_*.pkl"))
+        
+        if not model_files:
+            # Fallback to legacy global model
+            model_files = list(self.models_dir.glob("model_lgbm_global_*.pkl"))
+            if not model_files:
+                raise FileNotFoundError(f"No global model files found in {self.models_dir}")
+        
+        latest_model_file = max(model_files, key=lambda x: x.stat().st_mtime)
+        
+        # Load model
+        with open(latest_model_file, 'rb') as f:
+            model = pickle.load(f)
+        
+        # Load metadata
+        metadata_file = self.models_dir / "model_metadata_global_direct.json"
         if not metadata_file.exists():
-            raise FileNotFoundError(f"Model metadata not found at {metadata_file}")
+            # Fallback to legacy metadata
+            metadata_file = self.models_dir / "model_metadata.json"
         
-        model_metadata = load_json_artifact(metadata_file, self.logger)
+        if metadata_file.exists():
+            model_metadata = load_json_artifact(metadata_file, self.logger)
+        else:
+            model_metadata = {
+                'model_path': str(latest_model_file),
+                'model_type': 'Global Direct (Issue-Time Lags)',
+                'training_date': datetime.now().isoformat()
+            }
         
-        # Load global model for forecasting and horizon models for evaluation
-        models = {}
-        global_model = None
-        model_paths = model_metadata.get('model_paths', {})
-        
-        for horizon_str, model_path in model_paths.items():
-            horizon = int(horizon_str) if horizon_str != 'global' else 'global'
-            model_file = Path(model_path)
-            
-            if not model_file.exists():
-                self.logger.warning(f"Model file not found: {model_file}")
-                continue
-            
-            with open(model_file, 'rb') as f:
-                if horizon_str == 'global':
-                    global_model = pickle.load(f)
-                    self.logger.info(f"Loaded global model: {model_file}")
-                else:
-                    models[horizon] = pickle.load(f)
-                    self.logger.info(f"Loaded model for horizon {horizon}: {model_file}")
-        
-        if global_model is None:
-            raise FileNotFoundError(f"Global model not found in {self.models_dir}")
-        
-        self.logger.info(f"Loaded global model and {len(models)} horizon models")
-        return {'global': global_model, 'horizons': models}, model_metadata
+        self.logger.info(f"Loaded global model: {latest_model_file}")
+        return model, model_metadata
     
     def _load_raw_data(self) -> Dict[str, pd.DataFrame]:
         """Load raw demand and weather data."""
@@ -182,10 +182,10 @@ class ScoringEngine:
             'weather': weather_df
         }
     
-    def _generate_forecasts(self, models: Dict[str, Any], raw_data: Dict[str, pd.DataFrame], 
+    def _generate_forecasts(self, model: Any, raw_data: Dict[str, pd.DataFrame], 
                           model_metadata: Dict[str, Any]) -> ForecastResults:
-        """Generate forecasts using per-horizon models."""
-        self.logger.info("Generating forecasts using per-horizon models...")
+        """Generate forecasts using the global direct model."""
+        self.logger.info("Generating forecasts using global direct model...")
         
         # Get latest data timestamp
         latest_demand = raw_data['demand']['timestamp'].max()
@@ -199,41 +199,48 @@ class ScoringEngine:
             freq='H'
         )
         
-        # Create vectorized features
-        forecast_features = self.feature_engineer.create_forecast_features_vectorized(
-            raw_data, self.forecast_horizon
+        # Create features for forecasting using the unified feature builder
+        # Use the latest timestamp as issue time and create features for each horizon
+        issue_time = latest_demand
+        horizons = list(range(1, self.forecast_horizon + 1))
+        
+        # Create one feature row per horizon (not Cartesian product)
+        forecast_features = self.feature_engineer.create_features_unified_vectorized(
+            raw_data['demand'],
+            raw_data['weather'],
+            issue_times=pd.Series([issue_time]),
+            horizons=horizons
         )
         
-        # Remove timestamp column before making predictions
-        forecast_features_for_prediction = forecast_features.drop('timestamp', axis=1, errors='ignore')
+        # Remove timestamp columns and target before making predictions
+        feature_cols = [col for col in forecast_features.columns 
+                       if col not in ['issue_timestamp', 'target_timestamp', 'target_demand_mw']]
         
-        # Make predictions using per-horizon models
-        predictions = []
-        horizon_models = models['horizons']
-        available_horizons = sorted(horizon_models.keys())
+        forecast_features_for_prediction = forecast_features[feature_cols]
         
-        for i, horizon in enumerate(range(1, self.forecast_horizon + 1)):
-            # Find the closest available horizon model
-            closest_horizon = min(available_horizons, key=lambda x: abs(x - horizon))
-            model = horizon_models[closest_horizon]
-            
-            # Get the feature row for this horizon
-            horizon_features = forecast_features_for_prediction.iloc[i:i+1]
-            
-            # Make prediction
-            prediction = model.predict(horizon_features)[0]
-            predictions.append(prediction)
-            
-            self.logger.debug(f"Horizon {horizon}: using model h{closest_horizon:02d}, prediction: {prediction:.2f}")
+        # Make predictions using the global model
+        predictions = model.predict(forecast_features_for_prediction)
+        
+        # Ensure all arrays have the same length
+        expected_length = self.forecast_horizon
+        if len(predictions) != expected_length:
+            self.logger.warning(f"Predictions length ({len(predictions)}) doesn't match expected length ({expected_length})")
+            # Truncate or pad as needed
+            if len(predictions) > expected_length:
+                predictions = predictions[:expected_length]
+            else:
+                # Pad with the last prediction if shorter
+                last_pred = predictions[-1] if len(predictions) > 0 else 0
+                predictions = np.append(predictions, [last_pred] * (expected_length - len(predictions)))
         
         # Create forecast results
         forecast_df = pd.DataFrame({
             'timestamp': forecast_timestamps,
-            'horizon': range(1, self.forecast_horizon + 1),
+            'horizon': list(range(1, self.forecast_horizon + 1)),
             'y_hat': predictions
         })
         
-        self.logger.info(f"Generated forecasts for {len(forecast_df)} timepoints using {len(horizon_models)} horizon models")
+        self.logger.info(f"Generated forecasts for {len(forecast_df)} timepoints using global direct model")
         
         return ForecastResults(
             forecast_df=forecast_df,
@@ -241,47 +248,43 @@ class ScoringEngine:
             latest_weather=latest_weather,
             forecast_start=forecast_start,
             forecast_end=forecast_timestamps[-1],
-            model_path=f"per_horizon_models_{len(horizon_models)}_models",
+            model_path="global_direct_model",
             model_version=model_metadata.get('training_date', 'unknown')
         )
     
-    def _evaluate_performance(self, models: Dict[str, Any], raw_data: Dict[str, pd.DataFrame]) -> EvaluationResults:
-        """Evaluate model performance on the evaluation window using per-horizon models."""
-        self.logger.info("Evaluating model performance using per-horizon models...")
+    def _evaluate_performance(self, model: Any, raw_data: Dict[str, pd.DataFrame]) -> EvaluationResults:
+        """Evaluate model performance on the evaluation window using the global direct model."""
+        self.logger.info("Evaluating model performance using global direct model...")
         
         # Prepare evaluation data
         eval_demand, eval_weather = prepare_evaluation_data(
             raw_data['demand'], raw_data['weather'], self.evaluation_window
         )
         
-        # Create evaluation features
-        eval_features = self.feature_engineer.create_evaluation_features(
-            eval_demand, eval_weather, self.forecast_horizon
+        # Create features for evaluation using the unified feature builder
+        # Use all issue times in the evaluation window and all horizons
+        issue_times = eval_demand['timestamp']
+        horizons = list(range(1, self.forecast_horizon + 1))
+        
+        # Create features for evaluation using the vectorized approach
+        eval_features = self.feature_engineer.create_features_unified_vectorized(
+            eval_demand, 
+            eval_weather,
+            issue_times=issue_times,
+            horizons=horizons
         )
         
-        # Remove timestamp and target columns before making predictions
-        eval_features_for_prediction = eval_features.drop(['timestamp', 'demand_mw'], axis=1, errors='ignore')
+        # Remove timestamp columns and target before making predictions
+        feature_cols = [col for col in eval_features.columns 
+                       if col not in ['issue_timestamp', 'target_timestamp', 'target_demand_mw']]
         
-        # Make predictions for evaluation period using per-horizon models
-        predictions = []
-        horizon_models = models['horizons']
-        available_horizons = sorted(horizon_models.keys())
+        eval_features_for_prediction = eval_features[feature_cols]
         
-        for i, row in eval_features_for_prediction.iterrows():
-            horizon = eval_features.iloc[i]['horizon']
-            # Find the closest available horizon model
-            closest_horizon = min(available_horizons, key=lambda x: abs(x - horizon))
-            model = horizon_models[closest_horizon]
-            
-            # Get the feature row for this prediction
-            horizon_features = eval_features_for_prediction.iloc[i:i+1]
-            
-            # Make prediction
-            prediction = model.predict(horizon_features)[0]
-            predictions.append(prediction)
+        # Make predictions using the global model
+        predictions = model.predict(eval_features_for_prediction)
         
         # Calculate metrics
-        actual_values = eval_features['demand_mw'].values
+        actual_values = eval_features['target_demand_mw'].values
         predicted_values = predictions
         horizon_values = eval_features['horizon'].values
         
@@ -295,7 +298,7 @@ class ScoringEngine:
         
         # Create residuals dataframe
         residuals_df = create_residuals_dataframe(
-            eval_features['timestamp'],
+            eval_features['target_timestamp'],
             eval_features['horizon'],
             actual_values,
             predicted_values,
@@ -330,6 +333,7 @@ class ScoringEngine:
         # Save progress log
         progress_data = {
             'run_id': self.run_id,
+            'model_type': 'Global Direct (Issue-Time Lags)',
             'timestamp': datetime.now().isoformat(),
             'status': 'completed',
             'steps': [
@@ -347,6 +351,7 @@ class ScoringEngine:
         # Save scoring summary
         scoring_summary = {
             'run_id': self.run_id,
+            'model_type': 'Global Direct (Issue-Time Lags)',
             'model_id': model_metadata.get('model_path', 'unknown'),
             'model_version': model_metadata.get('training_date', 'unknown'),
             'as_of_timestamp': self.as_of.isoformat(),
@@ -366,6 +371,7 @@ class ScoringEngine:
         )
         
         metrics_latest = {
+            'model_type': 'Global Direct (Issue-Time Lags)',
             'overall_metrics': evaluation_results.overall_metrics,
             'baseline_metrics': evaluation_results.baseline_metrics,
             'improvement_metrics': improvement_metrics,
