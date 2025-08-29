@@ -1,7 +1,10 @@
 {
-  "model_path": "models\\model_lgbm_global_20250828_1324.pkl",
-  "training_date": "2025-08-28T13:24:50.910735",
+  "model_path": "models\\model_lgbm_global_20250828_1827.pkl",
+  "training_date": "2025-08-28T18:27:13.915300",
   "model_params": {
+    "objective": "regression",
+    "metric": "rmse",
+    "boosting_type": "gbdt",
     "num_leaves": 61,
     "learning_rate": 0.014299706138607602,
     "n_estimators": 69,
@@ -11,9 +14,6 @@
     "colsample_bytree": 0.725779467829349,
     "reg_alpha": 0.8699883234990878,
     "reg_lambda": 0.5164502028147109,
-    "objective": "regression",
-    "metric": "rmse",
-    "boosting_type": "gbdt",
     "random_state": 42,
     "verbose": -1,
     "early_stopping_rounds": 100

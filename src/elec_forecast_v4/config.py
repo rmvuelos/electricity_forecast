@@ -64,6 +64,25 @@ class Config:
     tuning_trials: int
     model_early_stopping_rounds: int
     
+    # Scoring & Evaluation settings
+    scoring_models_in: str
+    scoring_features_in: str
+    scoring_forecasts_out: str
+    scoring_reports_out: str
+    scoring_forecast_horizon: int
+    scoring_evaluation_window: int
+    scoring_evaluation_metrics: list
+    
+    # Dashboard settings
+    dashboard_forecasts_in: str
+    dashboard_reports_in: str
+    dashboard_refresh_interval: int
+    dashboard_history_length: int
+    dashboard_pages: list
+    
+    # Optional settings (with defaults)
+    scoring_as_of: Optional[str] = None
+    
     # LightGBM Hyperparameters (optional - can be overridden by tuning)
     num_leaves: Optional[int] = None
     learning_rate: Optional[float] = None
@@ -149,6 +168,19 @@ def load_config(config_path: Optional[str] = None) -> Config:
         'colsample_bytree': os.getenv('COLSAMPLE_BYTREE'),
         'reg_alpha': os.getenv('REG_ALPHA'),
         'reg_lambda': os.getenv('REG_LAMBDA'),
+        'scoring_models_in': os.getenv('SCORING_MODELS_IN'),
+        'scoring_features_in': os.getenv('SCORING_FEATURES_IN'),
+        'scoring_forecasts_out': os.getenv('SCORING_FORECASTS_OUT'),
+        'scoring_reports_out': os.getenv('SCORING_REPORTS_OUT'),
+        'scoring_as_of': os.getenv('SCORING_AS_OF'),
+        'scoring_forecast_horizon': os.getenv('SCORING_FORECAST_HORIZON'),
+        'scoring_evaluation_window': os.getenv('SCORING_EVALUATION_WINDOW'),
+        'scoring_evaluation_metrics': os.getenv('SCORING_EVALUATION_METRICS'),
+        'dashboard_forecasts_in': os.getenv('DASHBOARD_FORECASTS_IN'),
+        'dashboard_reports_in': os.getenv('DASHBOARD_REPORTS_IN'),
+        'dashboard_refresh_interval': os.getenv('DASHBOARD_REFRESH_INTERVAL'),
+        'dashboard_history_length': os.getenv('DASHBOARD_HISTORY_LENGTH'),
+        'dashboard_pages': os.getenv('DASHBOARD_PAGES'),
     }
     
     # Filter out None values and convert types
@@ -212,6 +244,24 @@ def load_config(config_path: Optional[str] = None) -> Config:
         env_overrides['reg_alpha'] = float(env_overrides['reg_alpha'])
     if 'reg_lambda' in env_overrides:
         env_overrides['reg_lambda'] = float(env_overrides['reg_lambda'])
+    
+    # Convert scoring environment variables
+    if 'scoring_forecast_horizon' in env_overrides:
+        env_overrides['scoring_forecast_horizon'] = int(env_overrides['scoring_forecast_horizon'])
+    if 'scoring_evaluation_window' in env_overrides:
+        env_overrides['scoring_evaluation_window'] = int(env_overrides['scoring_evaluation_window'])
+    if 'scoring_evaluation_metrics' in env_overrides:
+        # Convert comma-separated string to list
+        env_overrides['scoring_evaluation_metrics'] = [x.strip() for x in env_overrides['scoring_evaluation_metrics'].split(',')]
+    
+    # Convert dashboard environment variables
+    if 'dashboard_refresh_interval' in env_overrides:
+        env_overrides['dashboard_refresh_interval'] = int(env_overrides['dashboard_refresh_interval'])
+    if 'dashboard_history_length' in env_overrides:
+        env_overrides['dashboard_history_length'] = int(env_overrides['dashboard_history_length'])
+    if 'dashboard_pages' in env_overrides:
+        # Convert comma-separated string to list
+        env_overrides['dashboard_pages'] = [x.strip() for x in env_overrides['dashboard_pages'].split(',')]
     
     # Merge configurations (env overrides YAML)
     merged_config = {**config_dict, **env_overrides}

@@ -751,7 +751,7 @@ def print_summary(analysis_results: Dict[str, Any], report_file: str) -> None:
     overview = analysis_results['overview']
     rows, cols = overview['dimensions']
     
-    print(f"📊 Combined Dataset:")
+    print(f"[DATASET] Combined Dataset:")
     print(f"  - Dimensions: {rows:,} rows × {cols} columns")
     print(f"  - Time coverage: {overview['time_coverage']['start']} to {overview['time_coverage']['end']}")
     print(f"  - Duration: {overview['time_coverage']['duration']}")
@@ -759,7 +759,7 @@ def print_summary(analysis_results: Dict[str, Any], report_file: str) -> None:
     
     # Correlation summary
     if 'correlation_analysis' in analysis_results:
-        print(f"\n📈 Key Correlations with Demand:")
+        print(f"\n[CORRELATIONS] Key Correlations with Demand:")
         corr_analysis = analysis_results['correlation_analysis']
         for var, corr_data in corr_analysis['demand_correlations'].items():
             pearson_corr = corr_data['pearson_correlation']
@@ -771,11 +771,11 @@ def print_summary(analysis_results: Dict[str, Any], report_file: str) -> None:
     if 'feature_importance_analysis' in analysis_results:
         feature_importance = analysis_results['feature_importance_analysis']['feature_importance']
         if feature_importance:
-            print(f"\n🎯 Top Predictive Features:")
+            print(f"\n[FEATURES] Top Predictive Features:")
             for i, (feature, score) in enumerate(list(feature_importance.items())[:3], 1):
                 print(f"  {i}. {feature}: {score:.4f}")
     
-    print(f"\n📄 Report: {report_file}")
+    print(f"\n[REPORT] Report: {report_file}")
     print("\n" + "="*60)
 
 
