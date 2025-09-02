@@ -55,6 +55,7 @@ reports/
 models/*.joblib
 models/*.pkl
 models/*.h5
+models/*.json
 
 # Logs
 logs/
