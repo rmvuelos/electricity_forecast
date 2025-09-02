@@ -438,31 +438,47 @@ class DashboardApp:
             st.warning(f"Could not load residuals for confidence intervals: {e}")
             pass  # Silently fail if residuals can't be loaded
 
-        # Calculate confidence intervals based on residuals
+        # Build a Forecast Cone from 5th to 95th percentile residuals
         if residuals is not None and 'residual' in residuals.columns and not residuals.empty:
             try:
-                # Calculate standard deviation of residuals for confidence interval
-                residual_std = residuals['residual'].std()
-                if pd.notna(residual_std) and residual_std > 0:
-                    # Use 1.28 * std for 80% confidence interval (approximately)
-                    confidence_width = 1.28 * residual_std
-                    
-                    # Add confidence intervals to forecast data
-                    fcst['p10'] = fcst['y_hat'] - confidence_width
-                    fcst['p90'] = fcst['y_hat'] + confidence_width
-                else:
-                    raise ValueError("Invalid residual standard deviation")
+                # Store quantiles for gradient bands
+                quantiles = [(0.1, 0.9), (0.25, 0.75), (0.40, 0.60)]
+                colors = None  # Will auto-generate if None
+
+                # Calculate quantiles for confidence bands
+                # Get the minimum and maximum quantiles from the quantiles list
+                min_quantile = min([low for low, high in quantiles])
+                max_quantile = max([high for low, high in quantiles])
+                
+                # Add confidence intervals to forecast data based on the full range
+                lo_q = residuals['residual'].quantile(min_quantile)
+                hi_q = residuals['residual'].quantile(max_quantile)
+                fcst[f'p{int(min_quantile*100):02d}'] = fcst['y_hat'] + lo_q
+                fcst[f'p{int(max_quantile*100):02d}'] = fcst['y_hat'] + hi_q
+                
             except Exception as e:
                 st.warning(f"Error calculating confidence intervals from residuals: {e}")
                 # Fallback: use a percentage of the forecast value
-                confidence_width = 0.1  # 10% of forecast value
-                fcst['p10'] = fcst['y_hat'] * (1 - confidence_width)
-                fcst['p90'] = fcst['y_hat'] * (1 + confidence_width)
+                confidence_width = 0.2  # 20% of forecast value
+                # Create a simple single band for fallback
+                quantiles = [(0.05, 0.95)]
+                colors = None
+                # Add fallback confidence intervals
+                min_quantile = min([low for low, high in quantiles])
+                max_quantile = max([high for low, high in quantiles])
+                fcst[f'p{int(min_quantile*100):02d}'] = fcst['y_hat'] * (1 - confidence_width)
+                fcst[f'p{int(max_quantile*100):02d}'] = fcst['y_hat'] * (1 + confidence_width)
         else:
             # Fallback: use a percentage of the forecast value
-            confidence_width = 0.1  # 10% of forecast value
-            fcst['p10'] = fcst['y_hat'] * (1 - confidence_width)
-            fcst['p90'] = fcst['y_hat'] * (1 + confidence_width)
+            confidence_width = 0.2  # 20% of forecast value
+            # Create a simple single band for fallback
+            quantiles = [(0.05, 0.95)]
+            colors = None
+            # Add fallback confidence intervals
+            min_quantile = min([low for low, high in quantiles])
+            max_quantile = max([high for low, high in quantiles])
+            fcst[f'p{int(min_quantile*100):02d}'] = fcst['y_hat'] * (1 - confidence_width)
+            fcst[f'p{int(max_quantile*100):02d}'] = fcst['y_hat'] * (1 + confidence_width)
 
         fig = go.Figure()
 
@@ -489,19 +505,54 @@ class DashboardApp:
                     line=dict(color='#1f77b4', width=3, dash='dash')
                 ))
 
-                # CI band (upper first, then lower with fill)
-                if 'p10' in fcst_valid.columns and 'p90' in fcst_valid.columns:
-                    fig.add_trace(go.Scatter(
-                        x=fcst_valid['timestamp'], y=fcst_valid['p90'],
-                        mode='lines', line=dict(width=0),
-                        showlegend=False, hoverinfo='skip'
-                    ))
-                    fig.add_trace(go.Scatter(
-                        x=fcst_valid['timestamp'], y=fcst_valid['p10'],
-                        mode='lines', line=dict(width=0),
-                        fill='tonexty', fillcolor='rgba(31,119,180,0.2)',
-                        name='80% Confidence Interval', hoverinfo='skip'
-                    ))
+                # Render gradient confidence bands
+                if quantiles is not None:
+                    # Auto-generate colors if not provided
+                    if colors is None:
+                        n_bands = len(quantiles)
+                        colors = [0.1 + (0.3 - 0.1) * i / (n_bands - 1) if n_bands > 1 else 0.2 for i in range(n_bands)]
+                    
+                    # Sort quantiles by width (outer to inner) and reverse colors accordingly
+                    # Calculate width of each band for sorting
+                    band_widths = [(high - low, (low, high), color) for (low, high), color in zip(quantiles, colors)]
+                    band_widths.sort(reverse=True)  # Sort by width descending (outer to inner)
+                    
+                    # Render bands from outer to inner
+                    for i, (width, (low, high), alpha) in enumerate(band_widths):
+                        lo = fcst_valid['y_hat'] + residuals['residual'].quantile(low)
+                        hi = fcst_valid['y_hat'] + residuals['residual'].quantile(high)
+                        
+                        # Upper edge (invisible)
+                        fig.add_trace(go.Scatter(
+                            x=fcst_valid['timestamp'], y=hi,
+                            mode='lines', line=dict(width=0),
+                            showlegend=False, hoverinfo='skip'
+                        ))
+                        # Lower edge (with fill to upper)
+                        fig.add_trace(go.Scatter(
+                            x=fcst_valid['timestamp'], y=lo,
+                            mode='lines', line=dict(width=0),
+                            fill='tonexty',
+                            fillcolor=f'rgba(31,119,180,{alpha})',
+                            name=f"{int((high-low)*100)}% Confidence Band" if i == 0 else None,
+                            showlegend=(i == 0),
+                            hoverinfo='skip',
+                            legendgroup='cone'
+                        ))
+                else:
+                    # Fallback: simple confidence band using p05/p95
+                    if 'p05' in fcst_valid.columns and 'p95' in fcst_valid.columns:
+                        fig.add_trace(go.Scatter(
+                            x=fcst_valid['timestamp'], y=fcst_valid['p95'],
+                            mode='lines', line=dict(width=0),
+                            showlegend=False, hoverinfo='skip'
+                        ))
+                        fig.add_trace(go.Scatter(
+                            x=fcst_valid['timestamp'], y=fcst_valid['p05'],
+                            mode='lines', line=dict(width=0),
+                            fill='tonexty', fillcolor='rgba(31,119,180,0.2)',
+                            name='90% Confidence Interval', hoverinfo='skip'
+                        ))
         else:
             st.warning("No forecast data available after filtering")
 
@@ -530,6 +581,24 @@ class DashboardApp:
         st.plotly_chart(fig, use_container_width=True)
         
         # Return the enhanced forecast data with confidence intervals for the table
+        # Ensure the forecast data has the confidence interval columns
+        confidence_cols = [col for col in fcst.columns if col.startswith('p') and col[1:].isdigit()]
+        if len(confidence_cols) >= 2:
+            # We have confidence intervals, no need to create fallback ones
+            pass
+        elif len(confidence_cols) == 1:
+            # We have only one confidence interval, create the other from fallback
+            if confidence_cols[0].startswith('p0'):
+                # We have the lower bound, create upper bound
+                fcst['p95'] = fcst['y_hat'] * 1.2
+            else:
+                # We have the upper bound, create lower bound
+                fcst['p05'] = fcst['y_hat'] * 0.8
+        else:
+            # No confidence intervals, create both from fallback
+            fcst['p05'] = fcst['y_hat'] * 0.8
+            fcst['p95'] = fcst['y_hat'] * 1.2
+        
         return fcst
     
     def _render_forecast_kpis(self, forecast_data: Dict[str, Any]):
@@ -596,15 +665,22 @@ class DashboardApp:
         
         # The forecast data now has confidence intervals added by _render_forecast_chart
         # Check if they exist and format them
-        if 'p10' in df.columns and 'p90' in df.columns:
-            df['p10'] = df['p10'].round(0).astype(int)
-            df['p90'] = df['p90'].round(0).astype(int)
-            df['range'] = df['p90'] - df['p10']
+        # Find the min and max confidence interval columns
+        confidence_cols = [col for col in df.columns if col.startswith('p') and col[1:].isdigit()]
+        if len(confidence_cols) >= 2:
+            # Sort by the numeric part of the column name
+            confidence_cols.sort(key=lambda x: int(x[1:]))
+            min_col = confidence_cols[0]
+            max_col = confidence_cols[-1]
+            
+            df[min_col] = df[min_col].round(0).astype(int)
+            df[max_col] = df[max_col].round(0).astype(int)
+            df['range'] = df[max_col] - df[min_col]
             
             # Select columns to display
-            display_cols = ['timestamp', 'y_hat', 'p10', 'p90', 'range']
+            display_cols = ['timestamp', 'y_hat', min_col, max_col, 'range']
             df_display = df[display_cols].copy()
-            df_display.columns = ['Timestamp', 'Forecast (MW)', 'P10', 'P90', 'Range']
+            df_display.columns = ['Timestamp', 'Forecast (MW)', f'P{min_col[1:]}', f'P{max_col[1:]}', 'Range']
         else:
             # Select columns to display
             display_cols = ['timestamp', 'y_hat']
