@@ -41,6 +41,7 @@ class DashboardApp:
         self.config = config
         self.forecasts_dir = Path(self.config.dashboard_forecasts_in)
         self.reports_dir = Path(self.config.dashboard_reports_in)
+        self.data_dir = Path(self.config.data_dir)
         
         # Set page config
         st.set_page_config(
@@ -291,14 +292,20 @@ class DashboardApp:
         # Top bar with key information
         self._render_forecast_top_bar(forecast_data)
         
-        # Main chart
-        self._render_forecast_chart(forecast_data)
+        # Main chart (returns enhanced forecast data with confidence intervals)
+        enhanced_forecast = self._render_forecast_chart(forecast_data)
         
         # KPI strip
         self._render_forecast_kpis(forecast_data)
         
-        # Forecast table
-        self._render_forecast_table(forecast_data)
+        # Forecast table (use enhanced data with confidence intervals)
+        if enhanced_forecast is not None:
+            # Create a copy of forecast_data with enhanced forecast_df
+            enhanced_forecast_data = forecast_data.copy()
+            enhanced_forecast_data['forecast_df'] = enhanced_forecast
+            self._render_forecast_table(enhanced_forecast_data)
+        else:
+            self._render_forecast_table(forecast_data)
         
         # Notes section
         self._render_forecast_notes(forecast_data)
@@ -369,45 +376,161 @@ class DashboardApp:
     def _render_forecast_chart(self, forecast_data: Dict[str, Any]):
         """Render the main forecast chart."""
         st.markdown("### 📈 Demand Forecast")
-        
-        df = forecast_data['forecast_df']
-        
-        # Create the plot
+        fcst = forecast_data['forecast_df'].copy()
+        fcst['timestamp'] = pd.to_datetime(fcst['timestamp'])
+
+        # Load actual values from data/raw/ree.parquet
+        hist = None
+        try:
+            ree_file = self.data_dir / "ree.parquet"
+            if ree_file.exists():
+                ree_data = pd.read_parquet(ree_file)
+                # Normalize columns - expect timestamp and demand columns
+                if 'timestamp' in ree_data.columns:
+                    if 'demand_mw' in ree_data.columns:
+                        demand_col = 'demand_mw'
+                    elif 'demand' in ree_data.columns:
+                        demand_col = 'demand'
+                    elif 'y' in ree_data.columns:
+                        demand_col = 'y'
+                    else:
+                        demand_col = None
+                    
+                    if demand_col:
+                        ree_data['timestamp'] = pd.to_datetime(ree_data['timestamp'])
+                        # Get the last actual value timestamp as the cut point
+                        cut = pd.to_datetime(ree_data['timestamp'].max())
+                        
+                        # Filter to show last 7 days of actual data for context
+                        seven_days_ago = cut - pd.Timedelta(days=7)
+                        hist = ree_data[
+                            (ree_data['timestamp'] >= seven_days_ago) & 
+                            (ree_data['timestamp'] <= cut)
+                        ][['timestamp', demand_col]].rename(columns={demand_col: 'y'})
+                        hist = hist.sort_values('timestamp')
+                        
+                        # Update forecast data to start after the cut
+                        fcst = fcst[fcst['timestamp'] > cut].copy()
+                    else:
+                        st.error("No demand column found in REE data. Available columns: " + ", ".join(ree_data.columns))
+                        cut = pd.to_datetime(fcst['timestamp'].min())
+                else:
+                    st.error("No timestamp column found in REE data")
+                    cut = pd.to_datetime(fcst['timestamp'].min())
+            else:
+                st.warning("REE data file not found. Chart will show only forecast.")
+                cut = pd.to_datetime(fcst['timestamp'].min())
+        except Exception as e:
+            st.error(f"Error loading REE data: {e}")
+            cut = pd.to_datetime(fcst['timestamp'].min())
+
+        # Create confidence intervals based on residuals (if available)
+        # Try to load residuals from the latest scoring run
+        residuals = None
+        try:
+            scoring_dirs = list(self.reports_dir.glob("scoring_*"))
+            if scoring_dirs:
+                latest_scoring_dir = max(scoring_dirs, key=lambda x: x.stat().st_mtime)
+                residuals_file = latest_scoring_dir / "residuals.parquet"
+                if residuals_file.exists():
+                    residuals = pd.read_parquet(residuals_file)
+        except Exception as e:
+            st.warning(f"Could not load residuals for confidence intervals: {e}")
+            pass  # Silently fail if residuals can't be loaded
+
+        # Calculate confidence intervals based on residuals
+        if residuals is not None and 'residual' in residuals.columns and not residuals.empty:
+            try:
+                # Calculate standard deviation of residuals for confidence interval
+                residual_std = residuals['residual'].std()
+                if pd.notna(residual_std) and residual_std > 0:
+                    # Use 1.28 * std for 80% confidence interval (approximately)
+                    confidence_width = 1.28 * residual_std
+                    
+                    # Add confidence intervals to forecast data
+                    fcst['p10'] = fcst['y_hat'] - confidence_width
+                    fcst['p90'] = fcst['y_hat'] + confidence_width
+                else:
+                    raise ValueError("Invalid residual standard deviation")
+            except Exception as e:
+                st.warning(f"Error calculating confidence intervals from residuals: {e}")
+                # Fallback: use a percentage of the forecast value
+                confidence_width = 0.1  # 10% of forecast value
+                fcst['p10'] = fcst['y_hat'] * (1 - confidence_width)
+                fcst['p90'] = fcst['y_hat'] * (1 + confidence_width)
+        else:
+            # Fallback: use a percentage of the forecast value
+            confidence_width = 0.1  # 10% of forecast value
+            fcst['p10'] = fcst['y_hat'] * (1 - confidence_width)
+            fcst['p90'] = fcst['y_hat'] * (1 + confidence_width)
+
         fig = go.Figure()
-        
-        # Add forecast line
-        fig.add_trace(go.Scatter(
-            x=df['timestamp'],
-            y=df['y_hat'],
-            mode='lines+markers',
-            name='Forecast',
-            line=dict(color='#1f77b4', width=3),
-            marker=dict(size=6)
-        ))
-        
-        # Add confidence intervals if available
-        if 'p10' in df.columns and 'p90' in df.columns:
+
+        # Observed (solid) — actual values from REE data
+        if hist is not None and not hist.empty:
             fig.add_trace(go.Scatter(
-                x=df['timestamp'].tolist() + df['timestamp'].tolist()[::-1],
-                y=df['p90'].tolist() + df['p10'].tolist()[::-1],
-                fill='toself',
-                fillcolor='rgba(31, 119, 180, 0.2)',
-                line=dict(color='rgba(255, 255, 255, 0)'),
-                name='80% Confidence Interval',
-                showlegend=True
+                x=hist['timestamp'], y=hist['y'],
+                mode='lines', name='Observed',
+                line=dict(color='#1f77b4', width=2)
             ))
+
+        # Forecast (dashed) — from forecast parquet after cut
+        fcst_valid = pd.DataFrame()  # Initialize empty DataFrame
         
-        # Update layout
+        if not fcst.empty and len(fcst) > 0:
+            # Ensure we have valid data
+            valid_mask = fcst['y_hat'].notna() & fcst['timestamp'].notna()
+            fcst_valid = fcst[valid_mask]
+            
+            if not fcst_valid.empty:
+                fig.add_trace(go.Scatter(
+                    x=fcst_valid['timestamp'], y=fcst_valid['y_hat'],
+                    mode='lines', name='Forecast',
+                    line=dict(color='#1f77b4', width=3, dash='dash')
+                ))
+
+                # CI band (upper first, then lower with fill)
+                if 'p10' in fcst_valid.columns and 'p90' in fcst_valid.columns:
+                    fig.add_trace(go.Scatter(
+                        x=fcst_valid['timestamp'], y=fcst_valid['p90'],
+                        mode='lines', line=dict(width=0),
+                        showlegend=False, hoverinfo='skip'
+                    ))
+                    fig.add_trace(go.Scatter(
+                        x=fcst_valid['timestamp'], y=fcst_valid['p10'],
+                        mode='lines', line=dict(width=0),
+                        fill='tonexty', fillcolor='rgba(31,119,180,0.2)',
+                        name='80% Confidence Interval', hoverinfo='skip'
+                    ))
+        else:
+            st.warning("No forecast data available after filtering")
+
+        # Vertical cut line (only if we have both sides)
+        if hist is not None and not hist.empty and not fcst_valid.empty:
+            # Use add_shape instead of add_vline for better timestamp compatibility
+            fig.add_shape(
+                type="line",
+                x0=cut, y0=0, x1=cut, y1=1,
+                xref="x", yref="paper",
+                line=dict(dash="dot", color="gray", width=2)
+            )
+            # Add annotation separately
+            fig.add_annotation(
+                x=cut, y=1.02, yref="paper",
+                text="Forecast Start",
+                showarrow=False,
+                font=dict(size=12, color="gray")
+            )
+
         fig.update_layout(
-            title="Electricity Demand Forecast (Next 72 Hours)",
-            xaxis_title="Time",
-            yaxis_title="Demand (MW)",
-            hovermode='x unified',
-            height=500,
-            showlegend=True
+            title="Electricity Demand Forecast",
+            xaxis_title="Time", yaxis_title="Demand (MW)",
+            hovermode='x unified', height=500, showlegend=True
         )
+        st.plotly_chart(fig, use_container_width=True)
         
-        st.plotly_chart(fig, width='stretch')
+        # Return the enhanced forecast data with confidence intervals for the table
+        return fcst
     
     def _render_forecast_kpis(self, forecast_data: Dict[str, Any]):
         """Render KPI metrics."""
@@ -471,22 +594,21 @@ class DashboardApp:
         # Format forecast values
         df['y_hat'] = df['y_hat'].round(0).astype(int)
         
-        # Add confidence intervals if available
+        # The forecast data now has confidence intervals added by _render_forecast_chart
+        # Check if they exist and format them
         if 'p10' in df.columns and 'p90' in df.columns:
             df['p10'] = df['p10'].round(0).astype(int)
             df['p90'] = df['p90'].round(0).astype(int)
             df['range'] = df['p90'] - df['p10']
-        
-        # Select columns to display
-        display_cols = ['timestamp', 'y_hat']
-        if 'p10' in df.columns and 'p90' in df.columns:
-            display_cols.extend(['p10', 'p90', 'range'])
-        
-        # Rename columns for display
-        df_display = df[display_cols].copy()
-        if 'p10' in df.columns and 'p90' in df.columns:
+            
+            # Select columns to display
+            display_cols = ['timestamp', 'y_hat', 'p10', 'p90', 'range']
+            df_display = df[display_cols].copy()
             df_display.columns = ['Timestamp', 'Forecast (MW)', 'P10', 'P90', 'Range']
         else:
+            # Select columns to display
+            display_cols = ['timestamp', 'y_hat']
+            df_display = df[display_cols].copy()
             df_display.columns = ['Timestamp', 'Forecast (MW)']
         
         st.dataframe(df_display, use_container_width=True)

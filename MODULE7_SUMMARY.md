@@ -288,3 +288,5 @@ Module 7 successfully implements a comprehensive, interactive dashboard that pro
 
 The dashboard serves as the final component of the electricity forecasting pipeline, providing stakeholders with an intuitive interface to access forecasts, monitor model performance, and make data-driven decisions about electricity demand planning.
 
+
+
