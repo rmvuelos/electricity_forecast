@@ -8,7 +8,7 @@ by Module 6 (Scoring & Evaluation) and presents both a product-facing view
 (evaluation metrics, diagnostics).
 
 Usage:
-    streamlit run src/elec_forecast_v4/dashboards/app.py
+    streamlit run src/electricity_forecast/dashboards/app.py
 """
 
 import streamlit as st
@@ -29,8 +29,8 @@ from typing import Dict, List, Any, Optional, Tuple
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from elec_forecast_v4.config import config
-from elec_forecast_v4.scoring.utils import format_metric, safe_float_format
+from electricity_forecast.config import config
+from electricity_forecast.scoring.utils import format_metric, safe_float_format
 
 
 class DashboardApp:

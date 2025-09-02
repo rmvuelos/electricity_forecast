@@ -8,7 +8,7 @@ produced by Module 6 (Scoring & Evaluation).
 Usage:
     python scripts/run_dashboard.py
     # or
-    streamlit run src/elec_forecast_v4/dashboards/app.py
+    streamlit run src/electricity_forecast/dashboards/app.py
 """
 
 import sys
@@ -21,6 +21,6 @@ sys.path.insert(0, str(src_path))
 
 if __name__ == "__main__":
     # Import and run the dashboard
-    from elec_forecast_v4.dashboards.app import main
+    from electricity_forecast.dashboards.app import main
     main()
 

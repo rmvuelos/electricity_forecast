@@ -13,7 +13,7 @@ import pandas as pd
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from elec_forecast_v4.scoring.utils import format_metric, safe_float_format
+from electricity_forecast.scoring.utils import format_metric, safe_float_format
 
 
 def test_formatting_utilities():
@@ -38,7 +38,7 @@ def test_dashboard_imports():
     
     try:
         # Test that dashboard can import the utilities
-        from elec_forecast_v4.dashboards.app import DashboardApp
+        from electricity_forecast.dashboards.app import DashboardApp
         print("✓ Dashboard imports work correctly")
         
         # Test that we can create a dashboard instance

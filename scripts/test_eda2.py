@@ -14,8 +14,8 @@ project_root = Path(__file__).parent.parent
 src_path = project_root / "src"
 sys.path.insert(0, str(src_path))
 
-from elec_forecast_v4.eda2 import load_and_merge_datasets, analyze_dataset_overview, correlation_analysis
-from elec_forecast_v4.config import config
+from electricity_forecast.eda2 import load_and_merge_datasets, analyze_dataset_overview, correlation_analysis
+from electricity_forecast.config import config
 import pandas as pd
 
 

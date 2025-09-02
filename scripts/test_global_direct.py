@@ -16,9 +16,9 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 
-from elec_forecast_v4.feature_engineering import GlobalDirectFeatureEngineer
-from elec_forecast_v4.model_training import GlobalDirectModelTrainer
-from elec_forecast_v4.scoring import main as run_scoring
+from electricity_forecast.feature_engineering import GlobalDirectFeatureEngineer
+from electricity_forecast.model_training import GlobalDirectModelTrainer
+from electricity_forecast.scoring import main as run_scoring
 
 
 def test_feature_engineering():

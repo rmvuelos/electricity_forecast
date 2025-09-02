@@ -47,8 +47,8 @@ The system follows a **modular pipeline** where each module can run independentl
 ## 📁 Project Structure
 
 ```
-elec_forecast_v4/
-├── src/elec_forecast_v4/          # Core modules
+electricity_forecast/
+├── src/electricity_forecast/          # Core modules
 ├── scripts/                        # Standalone execution scripts
 ├── data/                          # Raw and processed data
 ├── models/                        # Trained models

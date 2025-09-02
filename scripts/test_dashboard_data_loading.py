@@ -12,7 +12,7 @@ import json
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from elec_forecast_v4.dashboards.app import DashboardApp
+from electricity_forecast.dashboards.app import DashboardApp
 
 
 def test_data_loading():

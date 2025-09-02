@@ -20,7 +20,7 @@ from pathlib import Path
 src_path = Path(__file__).parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
-from elec_forecast_v4.config import config
+from electricity_forecast.config import config
 
 
 def main():

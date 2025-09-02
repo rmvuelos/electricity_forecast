@@ -29,7 +29,7 @@ from pathlib import Path
 src_path = Path(__file__).parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
-from elec_forecast_v4.scoring import main
+from electricity_forecast.scoring import main
 
 if __name__ == "__main__":
     main()

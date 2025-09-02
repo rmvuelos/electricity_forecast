@@ -12,8 +12,8 @@ import logging
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from elec_forecast_v4.scoring import ScoringEngine
-from elec_forecast_v4.scoring.utils import setup_logger, format_metric, safe_float_format
+from electricity_forecast.scoring import ScoringEngine
+from electricity_forecast.scoring.utils import setup_logger, format_metric, safe_float_format
 
 
 def test_utility_functions():
@@ -62,10 +62,10 @@ def test_feature_engineering_import():
     print("Testing feature engineering imports...")
     
     try:
-        from elec_forecast_v4.scoring.features import ScoringFeatureEngineer
-        from elec_forecast_v4.scoring.evaluation import evaluate_model_performance
-        from elec_forecast_v4.scoring.reporting import generate_html_report
-        from elec_forecast_v4.scoring.artifacts import ScoringArtifacts
+        from electricity_forecast.scoring.features import ScoringFeatureEngineer
+from electricity_forecast.scoring.evaluation import evaluate_model_performance
+from electricity_forecast.scoring.reporting import generate_html_report
+from electricity_forecast.scoring.artifacts import ScoringArtifacts
         
         print("✓ All scoring modules imported successfully")
         
